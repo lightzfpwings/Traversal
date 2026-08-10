@@ -36,13 +36,13 @@ class VmdTachyonRendererTest(unittest.TestCase):
             "image_file": Path("image.tga"),
             "log_file": Path("render.log"),
             "vmdrc_path": self.home / ".vmdrc",
-            "expected_vmdrc_content": "display projection Orthographic\n",
+            "startup_commands": "display projection Orthographic\n",
             "overwrite_outputs": True,
         }
         values.update(overrides)
         return VmdVisualizationRequest(**values)
 
-    def test_updates_vmdrc_exports_scene_and_runs_tachyon(self) -> None:
+    def test_injects_startup_commands_without_modifying_vmdrc(self) -> None:
         vmd = self._program(
             "vmd",
             "script=''\n"
@@ -75,10 +75,15 @@ class VmdTachyonRendererTest(unittest.TestCase):
         self.assertTrue(result.rendered)
         self.assertTrue(request.scene_file.is_file())
         self.assertTrue(request.image_file.is_file())
-        self.assertTrue(result.vmdrc_updated)
+        self.assertFalse(result.vmdrc_updated)
         self.assertEqual(
             request.vmdrc_path.read_text(encoding="utf-8"),
-            "display projection Orthographic\n",
+            "old settings\n",
+        )
+        self.assertTrue(
+            request.script_file.read_text(encoding="utf-8").startswith(
+                "display projection Orthographic\n"
+            )
         )
         log = request.log_file.read_text(encoding="utf-8")
         self.assertIn("vmd-ok", log)
@@ -138,6 +143,32 @@ class VmdTachyonRendererTest(unittest.TestCase):
 
         self.assertEqual(result.status, VmdVisualizationStatus.VMD_FAILED)
         self.assertEqual(result.vmd_return_code, 7)
+
+    def test_overwrite_removes_stale_scene_before_validation(self) -> None:
+        vmd = self._program("vmd", "echo no-scene-created\n")
+        request = self._request(vmd_executable=vmd)
+        request.scene_file.parent.mkdir(parents=True, exist_ok=True)
+        request.scene_file.write_text("old scene\n", encoding="utf-8")
+
+        result = VmdTachyonRenderer().render(request)
+
+        self.assertEqual(result.status, VmdVisualizationStatus.SCENE_MISSING)
+        self.assertFalse(request.scene_file.exists())
+
+    def test_existing_log_is_preserved_without_overwrite(self) -> None:
+        vmd = self._program("vmd", "echo should-not-run\n")
+        request = self._request(vmd_executable=vmd, overwrite_outputs=False)
+        request.log_file.parent.mkdir(parents=True, exist_ok=True)
+        request.log_file.write_text("历史日志", encoding="utf-8")
+
+        result = VmdTachyonRenderer().render(request)
+
+        self.assertEqual(result.status, VmdVisualizationStatus.INVALID_REQUEST)
+        self.assertEqual(request.log_file.read_text(encoding="utf-8"), "历史日志")
+
+    def test_outputs_must_be_distinct(self) -> None:
+        with self.assertRaisesRegex(ValueError, "路径必须互不相同"):
+            self._request(scene_file=Path("same.out"), log_file=Path("same.out"))
 
 
 if __name__ == "__main__":

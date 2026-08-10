@@ -1,5 +1,7 @@
 # Traversal 本地服务器部署手册
 
+适用软件版本：`0.2.0a2.dev0`；架构版本：`prototype-1`。
+
 本文档面向 Linux 本地服务器部署。当前 Traversal 是 Python 命令行工作流项目，
 不是常驻 Web 服务；部署完成后通过脚本调用 ORCA、Gaussian16、CP2K、VASP、
 Multiwfn、VMD 等本机软件。
@@ -94,6 +96,14 @@ export PATH=/opt/Multiwfn:$PATH
 服务器上用绝对路径，便于排查和复现。
 
 ## 6. 部署验证
+
+先确认实际部署版本：
+
+```bash
+PYTHONPATH=src python3 -m chem_traversal --version
+```
+
+预期输出包含 `chem-traversal 0.2.0a2.dev0 (prototype-1)`。
 
 先验证 Python 模块：
 

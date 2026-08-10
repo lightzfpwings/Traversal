@@ -142,6 +142,20 @@ class ResultParserRunnerTest(unittest.TestCase):
         self.assertEqual(result.status, ResultParseStatus.SERIALIZATION_FAILED)
         self.assertFalse(request.output_file.exists())
 
+    def test_output_cannot_overwrite_analysis_source(self) -> None:
+        original = self.charges.read_text(encoding="utf-8")
+        request = ResultParseRequest(
+            analysis_result=self._analysis(),
+            parser=ChargeCsvParser(),
+            output_file=self.charges,
+            overwrite_output=True,
+        )
+
+        result = ResultParserRunner().parse(request)
+
+        self.assertEqual(result.status, ResultParseStatus.INVALID_REQUEST)
+        self.assertEqual(self.charges.read_text(encoding="utf-8"), original)
+
 
 if __name__ == "__main__":
     unittest.main()

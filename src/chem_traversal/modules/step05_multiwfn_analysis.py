@@ -127,6 +127,17 @@ class MultiwfnAnalysisRequest:
         object.__setattr__(
             self, "executable", Path(self.executable).expanduser().resolve(strict=False)
         )
+        protected_outputs = (log_file, command_file, summary_file, *expected)
+        if len(set(protected_outputs)) != len(protected_outputs):
+            raise ValueError("Multiwfn 日志、命令、摘要和预期输出路径必须互不相同")
+        wavefunction_file = self.export_result.output_file.resolve(strict=False)
+        for path in protected_outputs:
+            try:
+                path.relative_to(work_directory)
+            except ValueError as error:
+                raise ValueError(f"Multiwfn 产物必须位于工作目录内：{path}") from error
+            if path == wavefunction_file:
+                raise ValueError("Multiwfn 产物不能覆盖输入波函数文件")
         if self.timeout_seconds is not None and self.timeout_seconds <= 0:
             raise ValueError("Multiwfn 分析超时时间必须大于 0")
 
@@ -226,6 +237,7 @@ class MultiwfnAnalyzer:
             )
 
         request.work_directory.mkdir(parents=True, exist_ok=True)
+        self._prepare_expected_outputs(request)
         request.command_file.write_text(commands.input_text, encoding="utf-8")
 
         return_code: Optional[int] = None
@@ -311,6 +323,13 @@ class MultiwfnAnalyzer:
             request.summary_file,
             *request.expected_output_files,
         )
+        directories = [
+            path for path in protected_outputs if path.exists() and path.is_dir()
+        ]
+        if directories:
+            return "Multiwfn 产物路径不能是目录：" + ", ".join(
+                str(path) for path in directories
+            )
         if not request.overwrite_outputs:
             existing = [path for path in protected_outputs if path.exists()]
             if existing:
@@ -318,6 +337,16 @@ class MultiwfnAnalyzer:
                     str(path) for path in existing
                 )
         return None
+
+    @staticmethod
+    def _prepare_expected_outputs(request: MultiwfnAnalysisRequest) -> None:
+        """覆盖模式先清除旧的预期产物，避免把残留文件误判为本次结果。"""
+
+        if not request.overwrite_outputs:
+            return
+        for path in request.expected_output_files:
+            if path.exists() or path.is_symlink():
+                path.unlink()
 
     @staticmethod
     def _terminate_process_group(process: subprocess.Popen) -> None:
@@ -359,14 +388,19 @@ class MultiwfnAnalyzer:
             duration_seconds=duration,
             output_files=output_files,
         )
-        self._write_log(result, started_at, output)
-        self._write_summary(result)
+        self._write_log(result, request, started_at, output)
+        self._write_summary(result, request)
         return result
 
     @staticmethod
     def _write_log(
-        result: MultiwfnAnalysisResult, started_at: datetime, output: str
+        result: MultiwfnAnalysisResult,
+        request: MultiwfnAnalysisRequest,
+        started_at: datetime,
+        output: str,
     ) -> None:
+        if result.log_file.exists() and not request.overwrite_outputs:
+            return
         result.log_file.parent.mkdir(parents=True, exist_ok=True)
         report = "\n".join(
             (
@@ -387,7 +421,11 @@ class MultiwfnAnalyzer:
         result.log_file.write_text(report, encoding="utf-8")
 
     @staticmethod
-    def _write_summary(result: MultiwfnAnalysisResult) -> None:
+    def _write_summary(
+        result: MultiwfnAnalysisResult, request: MultiwfnAnalysisRequest
+    ) -> None:
+        if result.summary_file.exists() and not request.overwrite_outputs:
+            return
         result.summary_file.parent.mkdir(parents=True, exist_ok=True)
         payload = {
             "status": result.status.value,

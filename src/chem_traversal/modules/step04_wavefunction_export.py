@@ -111,6 +111,7 @@ class WavefunctionExportRequest:
     log_file: Optional[Path] = None
     timeout_seconds: Optional[float] = 120.0
     overwrite_output: bool = False
+    overwrite_log: bool = False
 
     def __post_init__(self) -> None:
         source_file = Path(self.source_file).expanduser().resolve(strict=False)
@@ -140,6 +141,20 @@ class WavefunctionExportRequest:
         object.__setattr__(
             self, "executable", Path(self.executable).expanduser().resolve(strict=False)
         )
+
+        for label, path in (
+            ("目标波函数文件", output_file),
+            ("转换工具生成文件", generated_file),
+            ("波函数导出日志", log_file),
+        ):
+            try:
+                path.relative_to(work_directory)
+            except ValueError as error:
+                raise ValueError(f"{label}必须位于工作目录内：{path}") from error
+        if source_file in (output_file, generated_file, log_file):
+            raise ValueError("源波函数文件不能与输出、生成文件或日志使用同一路径")
+        if log_file in (output_file, generated_file):
+            raise ValueError("波函数导出日志不能与输出或生成文件使用同一路径")
 
         if self.timeout_seconds is not None and self.timeout_seconds <= 0:
             raise ValueError("波函数导出超时时间必须大于 0")
@@ -212,6 +227,7 @@ class WavefunctionExporter:
                 start_clock,
             )
 
+        self._prepare_outputs(request)
         request.output_file.parent.mkdir(parents=True, exist_ok=True)
         return_code: Optional[int] = None
         tool_output = ""
@@ -281,9 +297,33 @@ class WavefunctionExporter:
             return f"波函数导出工作目录不存在：{request.work_directory}"
         if not request.source_file.is_file():
             return f"原生波函数文件不存在：{request.source_file}"
-        if request.output_file.exists() and not request.overwrite_output:
-            return f"目标波函数文件已经存在，且未允许覆盖：{request.output_file}"
+        generated_file = request.generated_file
+        assert generated_file is not None
+        for label, path in (
+            ("目标波函数文件", request.output_file),
+            ("转换工具生成文件", generated_file),
+        ):
+            if path.exists() and path.is_dir():
+                return f"{label}路径不能是目录：{path}"
+            if path.exists() and not request.overwrite_output:
+                return f"{label}已经存在，且未允许覆盖：{path}"
+        if request.log_file.exists() and request.log_file.is_dir():
+            return f"波函数导出日志路径不能是目录：{request.log_file}"
+        if request.log_file.exists() and not request.overwrite_log:
+            return f"波函数导出日志已经存在，且未允许覆盖：{request.log_file}"
         return None
+
+    @staticmethod
+    def _prepare_outputs(request: WavefunctionExportRequest) -> None:
+        """显式覆盖时先移除旧文件，确保后续校验只接受本次产物。"""
+
+        if not request.overwrite_output:
+            return
+        generated_file = request.generated_file
+        assert generated_file is not None
+        for path in {request.output_file, generated_file}:
+            if path.exists() or path.is_symlink():
+                path.unlink()
 
     @staticmethod
     def _terminate_process_group(process: subprocess.Popen) -> None:
@@ -328,6 +368,8 @@ class WavefunctionExporter:
         started_at: datetime,
         tool_output: str,
     ) -> None:
+        if result.log_file.exists() and not request.overwrite_log:
+            return
         result.log_file.parent.mkdir(parents=True, exist_ok=True)
         report = "\n".join(
             (

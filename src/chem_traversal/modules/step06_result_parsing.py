@@ -155,6 +155,19 @@ class ResultParserRunner:
 
     @staticmethod
     def _validate_request(request: ResultParseRequest) -> Optional[str]:
+        if request.output_file.exists() and request.output_file.is_dir():
+            return f"解析输出路径不能是目录：{request.output_file}"
+        protected_sources = {
+            *(
+                path.expanduser().resolve(strict=False)
+                for path in request.analysis_result.output_files
+            ),
+            request.analysis_result.log_file.expanduser().resolve(strict=False),
+            request.analysis_result.command_file.expanduser().resolve(strict=False),
+            request.analysis_result.summary_file.expanduser().resolve(strict=False),
+        }
+        if request.output_file in protected_sources:
+            return f"解析输出不能覆盖分析输入或审计文件：{request.output_file}"
         if request.output_file.exists() and not request.overwrite_output:
             return f"解析输出已经存在，且未允许覆盖：{request.output_file}"
         missing_sources = [

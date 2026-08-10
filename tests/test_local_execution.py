@@ -136,6 +136,54 @@ class LocalCalculationRunnerTest(unittest.TestCase):
         self.assertEqual(result.status, ExecutionStatus.INVALID_REQUEST)
         self.assertEqual(self.output_file.read_text(encoding="utf-8"), "历史输出")
 
+    def test_existing_log_is_preserved_without_explicit_overwrite(self) -> None:
+        self.log_file.write_text("历史日志", encoding="utf-8")
+        executable = self._make_program('echo "new output"')
+
+        result = self.runner.run(self._preflight(executable), self._request())
+
+        self.assertEqual(result.status, ExecutionStatus.INVALID_REQUEST)
+        self.assertEqual(self.log_file.read_text(encoding="utf-8"), "历史日志")
+        self.assertFalse(self.output_file.exists())
+
+    def test_log_cannot_alias_output(self) -> None:
+        marker = self.root / "program.started"
+        executable = self._make_program(f"touch {marker}")
+
+        result = self.runner.run(
+            self._preflight(executable),
+            self._request(log_file=self.output_file),
+        )
+
+        self.assertEqual(result.status, ExecutionStatus.INVALID_REQUEST)
+        self.assertFalse(marker.exists())
+        self.assertFalse(self.output_file.exists())
+
+    def test_artifacts_cannot_escape_work_directory(self) -> None:
+        outside_log = self.root.parent / f"{self.root.name}.execution.log"
+        executable = self._make_program('echo "new output"')
+
+        result = self.runner.run(
+            self._preflight(executable),
+            self._request(log_file=outside_log),
+        )
+
+        self.assertEqual(result.status, ExecutionStatus.INVALID_REQUEST)
+        self.assertFalse(outside_log.exists())
+
+    def test_existing_log_can_be_overwritten_explicitly(self) -> None:
+        self.log_file.write_text("历史日志", encoding="utf-8")
+        executable = self._make_program('echo "NORMAL TERMINATION"')
+
+        result = self.runner.run(
+            self._preflight(executable),
+            self._request(overwrite_log=True),
+            OutputMarkerValidator(required_markers=("NORMAL TERMINATION",)),
+        )
+
+        self.assertTrue(result.successful)
+        self.assertIn("状态：success", self.log_file.read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()

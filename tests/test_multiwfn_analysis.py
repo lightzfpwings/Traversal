@@ -142,6 +142,57 @@ class MultiwfnAnalyzerTest(unittest.TestCase):
             "100\nq\n",
         )
 
+    def test_overwrite_removes_stale_expected_output(self) -> None:
+        analysis_dir = self.root / "analysis"
+        analysis_dir.mkdir()
+        stale = analysis_dir / "required.txt"
+        stale.write_text("old result\n", encoding="utf-8")
+        program = self._program("cat > /dev/null\necho done")
+        request = MultiwfnAnalysisRequest(
+            export_result=self._export(),
+            executable=program,
+            command_provider=UserCommandProvider(("q",)),
+            work_directory=analysis_dir,
+            log_file=Path("multiwfn.log"),
+            expected_output_files=(Path("required.txt"),),
+            overwrite_outputs=True,
+        )
+
+        result = MultiwfnAnalyzer().analyze(request)
+
+        self.assertEqual(result.status, MultiwfnAnalysisStatus.VALIDATION_FAILED)
+        self.assertFalse(stale.exists())
+
+    def test_existing_log_is_preserved_when_overwrite_is_disabled(self) -> None:
+        analysis_dir = self.root / "analysis"
+        analysis_dir.mkdir()
+        log = analysis_dir / "multiwfn.log"
+        log.write_text("历史日志", encoding="utf-8")
+        program = self._program("echo should-not-run")
+        request = MultiwfnAnalysisRequest(
+            export_result=self._export(),
+            executable=program,
+            command_provider=UserCommandProvider(("q",)),
+            work_directory=analysis_dir,
+            log_file=Path("multiwfn.log"),
+        )
+
+        result = MultiwfnAnalyzer().analyze(request)
+
+        self.assertEqual(result.status, MultiwfnAnalysisStatus.INVALID_REQUEST)
+        self.assertEqual(log.read_text(encoding="utf-8"), "历史日志")
+
+    def test_outputs_must_be_distinct(self) -> None:
+        with self.assertRaisesRegex(ValueError, "路径必须互不相同"):
+            MultiwfnAnalysisRequest(
+                export_result=self._export(),
+                executable=self.root / "Multiwfn",
+                command_provider=UserCommandProvider(("q",)),
+                work_directory=self.root / "analysis",
+                log_file=Path("same.out"),
+                summary_file=Path("same.out"),
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
