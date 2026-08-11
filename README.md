@@ -1,7 +1,50 @@
 # Chem Traversal
 
-面向计算化学批量任务的模块化工作流项目。Python 负责文件发现、任务编排、
-状态管理和结果处理；Linux Shell 负责调用计算程序或提交集群任务。
+面向计算化学批量任务的模块化工作流项目。Python 负责文件发现、结构化状态、
+结果处理，并通过不启用 Shell 的受控子进程调用本地科学软件。
+
+> 当前分支是由初代 `v0.1.0` 最小封装得到的 `0.1.1` 维护版。七个核心模块逻辑保持
+> 不变；新增 Python 门面、统一 CLI、wheel/sdist 和可直接运行的 `.pyz` 程序。
+
+## 用户手册
+
+| Language | User guide |
+|---|---|
+| 简体中文 | [完整用户手册](docs/USER_GUIDE.zh-CN.md) |
+| English | [Complete user guide](docs/USER_GUIDE.en.md) |
+
+架构和封装边界见 [初代维护线架构梳理](ARCHITECTURE_INITIAL.md)。
+
+## 封装版快速开始
+
+安装 wheel 后可以直接调用：
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install \
+  https://github.com/lightzfpwings/Traversal/releases/download/v0.1.1/chem_traversal-0.1.1-py3-none-any.whl
+chem-traversal --version
+chem-traversal --help
+```
+
+不安装直接运行：
+
+```bash
+python3 chem-traversal-0.1.1.pyz --version
+python3 chem-traversal-0.1.1.pyz discover /data/project --extension .inp
+```
+
+Python 直接调用：
+
+```python
+from chem_traversal import Traversal
+
+traversal = Traversal()
+```
+
+`.pyz`、wheel 和 sdist 只封装 Traversal Python 代码，不包含 Python 解释器、科学软件
+或许可证。
 
 ## 当前模块
 
@@ -64,6 +107,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip setuptools wheel
 python -m pip install -e .
+chem-traversal --version
 ```
 
 如果服务器不能联网或构建工具版本受限，也可以不安装项目，改用

@@ -4,6 +4,17 @@
 不是常驻 Web 服务；部署完成后通过脚本调用 ORCA、Gaussian16、CP2K、VASP、
 Multiwfn、VMD 等本机软件。
 
+适用封装版本：`0.1.1`。完整安装、CLI、Python API、安全限制和卸载说明见
+[中文用户手册](docs/USER_GUIDE.zh-CN.md)；英文用户见
+[English user guide](docs/USER_GUIDE.en.md)。
+
+封装版优先级：
+
+1. 有 Python 和 pip：安装 Release wheel；
+2. 有 Python 但不希望安装：使用 Release `.pyz`；
+3. 需要测试、脚本或开发：使用完整标签源码；
+4. 离线服务器：在联网机器下载并校验 wheel 或 `.pyz` 后复制到服务器。
+
 ## 1. 服务器要求
 
 - Linux 服务器或工作站。
@@ -55,12 +66,27 @@ export PYTHONPATH=/opt/traversal/src
 
 ## 4. 安装项目
 
-推荐安装方式：
+从完整源码进行可编辑安装：
 
 ```bash
 cd /opt/traversal
 source .venv/bin/activate
 python -m pip install -e .
+chem-traversal --version
+```
+
+从 Release wheel 安装：
+
+```bash
+python -m pip install --no-deps ./chem_traversal-0.1.1-py3-none-any.whl
+chem-traversal --version
+```
+
+不安装直接运行封装程序：
+
+```bash
+python3 chem-traversal-0.1.1.pyz --version
+python3 chem-traversal-0.1.1.pyz --help
 ```
 
 如果可编辑安装失败，通常是 pip/setuptools/wheel 版本过旧。先执行：
