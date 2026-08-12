@@ -4,7 +4,7 @@
 不是常驻 Web 服务；部署完成后通过脚本调用 ORCA、Gaussian16、CP2K、VASP、
 Multiwfn、VMD 等本机软件。
 
-适用封装版本：`0.1.1`。完整安装、CLI、Python API、安全限制和卸载说明见
+适用封装版本：`0.1.2`。完整安装、CLI、Python API、安全限制和卸载说明见
 [中文用户手册](docs/USER_GUIDE.zh-CN.md)；英文用户见
 [English user guide](docs/USER_GUIDE.en.md)。
 
@@ -78,15 +78,27 @@ chem-traversal --version
 从 Release wheel 安装：
 
 ```bash
-python -m pip install --no-deps ./chem_traversal-0.1.1-py3-none-any.whl
+python -m pip install --no-deps ./chem_traversal-0.1.2-py3-none-any.whl
 chem-traversal --version
 ```
+
+如果当前虚拟环境已经部署 `0.1.1`，不要卸载，直接原位升级：
+
+```bash
+source /path/to/existing/.venv/bin/activate
+python -m pip install --upgrade --no-deps \
+  ./chem_traversal-0.1.2-py3-none-any.whl
+chem-traversal --version
+```
+
+联网环境也可以把本地 wheel 路径替换为 Release wheel URL。升级 Python 包不会移动或
+删除现有输入、jobs、输出或专业软件；应等待当前 Traversal 命令结束后再升级。
 
 不安装直接运行封装程序：
 
 ```bash
-python3 chem-traversal-0.1.1.pyz --version
-python3 chem-traversal-0.1.1.pyz --help
+python3 chem-traversal-0.1.2.pyz --version
+python3 chem-traversal-0.1.2.pyz --help
 ```
 
 如果可编辑安装失败，通常是 pip/setuptools/wheel 版本过旧。先执行：
@@ -156,7 +168,12 @@ PYTHONPATH=src python3 scripts/check_environment.py orca \
 预检通过会显示“环境预检通过”。预检失败会显示失败原因，并写入
 `logs/preflight.log`。
 
-## 7. 运行本地计算
+ORCA 6.1.1 会显示版本横幅后把 `--version` 当作输入文件并返回 2。Traversal 0.1.2
+在横幅匹配时接受这个已知探测行为；如果仍看到该问题被报告为
+`version_check_failed`，先运行 `chem-traversal --version`，确认没有误用 0.1.1。
+版本检查不能替代一个输出含 `ORCA TERMINATED NORMALLY` 的真实小输入测试。
+
+## 7. 运行本地单任务计算
 
 ORCA 示例：
 
@@ -187,7 +204,47 @@ PYTHONPATH=src python3 scripts/run_local_calculation.py cp2k \
 `--` 后面的参数会原样传给专业软件。不要把 Shell 管道、重定向或 `eval` 字符串
 放在这里。
 
-## 8. 运行 Multiwfn 后处理
+## 8. 准备并顺序运行批次
+
+以用户 `/home/zfp_quantum` 的目录为例：
+
+```text
+/home/zfp_quantum/zfp/files/     # 原始 .inp，不移动
+/home/zfp_quantum/zfp/jobs/      # 一任务一目录及输出
+/home/zfp_quantum/zfp/logs/      # 预检日志
+```
+
+完成 ORCA 小任务测试后，先只准备目录并审核清单：
+
+```bash
+chem-traversal prepare-jobs /home/zfp_quantum/zfp/files \
+  --jobs-root /home/zfp_quantum/zfp/jobs
+
+python -m json.tool \
+  /home/zfp_quantum/zfp/jobs/batch-manifest.json
+```
+
+确认任务数量和路径后顺序执行：
+
+```bash
+chem-traversal run-batch orca /home/zfp_quantum/zfp/files \
+  --jobs-root /home/zfp_quantum/zfp/jobs \
+  --executable /home/zfp_quantum/tools/orca_6_1_1_avx2/orca \
+  --check-version \
+  --preflight-log /home/zfp_quantum/zfp/logs/orca-preflight.log
+```
+
+默认每个 ORCA 任务使用输入文件名作为参数，以 `ORCA TERMINATED NORMALLY` 为成功
+门禁，并在每个任务后更新 `jobs/batch-summary.json`。重复运行时，已验证成功的输出会
+跳过；已有但未通过验证的输出不会覆盖。审核失败现场后，可显式使用
+`--rerun-failed` 将旧现场归档到 `.previous/<timestamp>/` 后重跑。
+
+清单和摘要必须留在 jobs 根目录内但不能放入分子任务目录；批次预检日志应放在独立的
+`/home/zfp_quantum/zfp/logs`，不能指向源输入或 jobs 中的文件。
+
+该命令在当前机器上一次运行一个任务，不提供 Slurm/PBS、并发或自动重试。
+
+## 9. 运行 Multiwfn 后处理
 
 准备一个 Multiwfn 命令文件，例如 `/data/water/commands/hirshfeld.in`，每行一个
 Multiwfn 菜单命令。然后运行：
@@ -203,7 +260,7 @@ PYTHONPATH=src python3 scripts/run_multiwfn_analysis.py \
   --summary summary.json
 ```
 
-## 9. 常见问题
+## 10. 常见问题
 
 ### `ModuleNotFoundError: No module named 'chem_traversal'`
 
@@ -243,7 +300,17 @@ ls -l /path/to/executable
 
 必要时由服务器管理员调整权限。
 
-## 10. 推荐目录结构
+### `prepare-jobs` 拒绝覆盖
+
+源输入与 jobs 中已复制输入的 SHA-256 不同。程序不会用新输入静默覆盖旧任务和结果。
+建议使用新的 jobs 根目录建立新批次，或人工审核旧结果后再处理。
+
+### 批次显示 `blocked_existing_output`
+
+任务已有输出，但没有通过当前成功/失败标志。先检查输出和执行日志；确认需要重跑时
+添加 `--rerun-failed`，旧现场将保留在 `.previous` 目录中。
+
+## 11. 推荐目录结构
 
 ```text
 /opt/traversal/              # Traversal 项目代码

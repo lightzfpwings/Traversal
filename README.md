@@ -3,8 +3,9 @@
 面向计算化学批量任务的模块化工作流项目。Python 负责文件发现、结构化状态、
 结果处理，并通过不启用 Shell 的受控子进程调用本地科学软件。
 
-> 当前分支是由初代 `v0.1.0` 最小封装得到的 `0.1.1` 维护版。七个核心模块逻辑保持
-> 不变；新增 Python 门面、统一 CLI、wheel/sdist 和可直接运行的 `.pyz` 程序。
+> 当前分支是由初代 `v0.1.0` 最小封装得到的 `0.1.2` 兼容维护版。七个核心模块入口
+> 保持兼容；本版新增安全任务目录准备、单机顺序批次、原子状态摘要，并修复 ORCA
+> 6.1.1 版本预检。
 
 ## 用户手册
 
@@ -23,16 +24,25 @@
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install \
-  https://github.com/lightzfpwings/Traversal/releases/download/v0.1.1/chem_traversal-0.1.1-py3-none-any.whl
+  https://github.com/lightzfpwings/Traversal/releases/download/v0.1.2/chem_traversal-0.1.2-py3-none-any.whl
 chem-traversal --version
 chem-traversal --help
+```
+
+已安装 `0.1.1` 时直接原位升级，不要先卸载：
+
+```bash
+source /path/to/existing/.venv/bin/activate
+python -m pip install --upgrade \
+  https://github.com/lightzfpwings/Traversal/releases/download/v0.1.2/chem_traversal-0.1.2-py3-none-any.whl
+chem-traversal --version
 ```
 
 不安装直接运行：
 
 ```bash
-python3 chem-traversal-0.1.1.pyz --version
-python3 chem-traversal-0.1.1.pyz discover /data/project --extension .inp
+python3 chem-traversal-0.1.2.pyz --version
+python3 chem-traversal-0.1.2.pyz discover /data/project --extension .inp
 ```
 
 Python 直接调用：
@@ -160,8 +170,10 @@ PYTHONPATH=src python3 scripts/check_environment.py orca \
   --executable /opt/orca/orca --check-version
 ```
 
-ORCA 和 CP2K 已配置安全的默认版本查询参数。Gaussian16 和 VASP 的常规命令
-可能直接读取输入或启动计算，所以当前默认不执行版本探测，只检查路径与权限。
+CP2K 使用正常退出的版本命令。ORCA 6.1.1 会先显示 `Program Version` 横幅，再把
+`--version` 当作输入文件并返回退出码 2；本版只有在横幅匹配且退出码为已知的 0/2 时
+才确认版本。Gaussian16 和 VASP 的常规命令可能直接读取输入或启动计算，所以当前默认
+不执行版本探测，只检查路径与权限。版本身份检查不能替代真实烟雾计算。
 
 预检状态包括：
 
@@ -220,6 +232,35 @@ PYTHONPATH=src python3 scripts/run_local_calculation.py cp2k \
 
 无论采用哪种策略，原始输入、主输出、执行日志、用户保护文件以及运行前已有
 文件都不会被清理。执行模块仅处理本次运行新增的顶层文件或目录。
+
+## 任务目录准备与顺序批次
+
+将平铺或嵌套的 `.inp` 文件复制为一任务一目录，同时保留原始输入：
+
+```bash
+chem-traversal prepare-jobs /data/project/files \
+  --jobs-root /data/project/jobs
+```
+
+随后顺序运行整个 ORCA 批次：
+
+```bash
+chem-traversal run-batch orca /data/project/files \
+  --jobs-root /data/project/jobs \
+  --executable /opt/orca/orca \
+  --preflight-log /data/project/logs/orca-preflight.log
+```
+
+ORCA 批次默认使用 `{input_name}` 参数、`ORCA TERMINATED NORMALLY` 成功标志和
+已知错误终止标志。准备清单写入 `jobs/batch-manifest.json`，每个任务结束后原子更新
+`jobs/batch-summary.json`。再次执行同一命令时，已通过标志验证的输出会安全跳过；已有
+但未通过验证的输出默认阻止覆盖。明确使用 `--rerun-failed` 后，旧现场会先归档到任务
+目录的 `.previous/<timestamp>/`。
+
+清单和摘要受限于 jobs 根目录且不能进入任务目录；批次预检日志必须位于输入/jobs 根
+目录外。单任务 CLI 也会在启动前拒绝输入、输出、执行日志和预检日志的路径别名。
+
+该批次执行器是单机顺序运行器，不是 Slurm/PBS 或并发资源调度器。
 
 ## 兼容性约束
 

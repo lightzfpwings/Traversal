@@ -153,6 +153,10 @@ class ExecutionRequest:
             raise ValueError("隔离目录名称不能为空")
         if any("\x00" in argument for argument in self.arguments):
             raise ValueError("命令参数不能包含空字符")
+        if self.log_file == self.input_file:
+            raise ValueError("输入文件和执行日志不能是同一个文件")
+        if self.log_file == self.output_file:
+            raise ValueError("输出文件和执行日志不能是同一个文件")
 
     @staticmethod
     def _resolve_from_workdir(path: Path, work_directory: Path) -> Path:

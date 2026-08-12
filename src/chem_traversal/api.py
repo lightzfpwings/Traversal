@@ -4,6 +4,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from .batch import (
+    BatchExecutionConfig,
+    BatchExecutionResult,
+    JobPreparationConfig,
+    JobPreparationResult,
+    JobPreparer,
+    SequentialBatchRunner,
+)
 from .modules import (
     DiscoveryConfig,
     DiscoveredFile,
@@ -67,6 +75,23 @@ class Traversal:
         """Run one local calculation with an explicit result validator."""
 
         return LocalCalculationRunner().run(preflight, request, validator)
+
+    def prepare_jobs(
+        self, config: JobPreparationConfig
+    ) -> JobPreparationResult:
+        """Copy discovered inputs into deterministic, dedicated job directories."""
+
+        return JobPreparer().prepare(config)
+
+    def run_batch(
+        self,
+        preflight: PreflightResult,
+        preparation: JobPreparationResult,
+        config: BatchExecutionConfig,
+    ) -> BatchExecutionResult:
+        """Run prepared jobs sequentially with an atomically persisted summary."""
+
+        return SequentialBatchRunner().run(preflight, preparation, config)
 
     def export_wavefunction(
         self,

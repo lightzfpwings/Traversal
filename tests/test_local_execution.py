@@ -136,6 +136,17 @@ class LocalCalculationRunnerTest(unittest.TestCase):
         self.assertEqual(result.status, ExecutionStatus.INVALID_REQUEST)
         self.assertEqual(self.output_file.read_text(encoding="utf-8"), "历史输出")
 
+    def test_execution_log_cannot_overwrite_input_or_output(self) -> None:
+        original_input = self.input_file.read_text(encoding="utf-8")
+
+        with self.assertRaisesRegex(ValueError, "输入文件和执行日志"):
+            self._request(log_file=self.input_file)
+        self.assertEqual(self.input_file.read_text(encoding="utf-8"), original_input)
+
+        with self.assertRaisesRegex(ValueError, "输出文件和执行日志"):
+            self._request(log_file=self.output_file)
+        self.assertFalse(self.output_file.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

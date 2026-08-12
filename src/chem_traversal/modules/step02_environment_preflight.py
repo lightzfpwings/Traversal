@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -30,16 +31,29 @@ class SoftwareSpec:
         name: 软件的标准名称。
         executable_candidates: 按优先级排列的常见可执行程序名称。
         version_args: 安全的版本查询参数；None 表示默认不运行程序探测版本。
+        version_pattern: 可选的版本横幅正则表达式。
+        accepted_version_return_codes: 版本横幅匹配时可接受的探测退出码。
     """
 
     name: str
     executable_candidates: tuple[str, ...]
     version_args: Optional[tuple[str, ...]] = None
+    version_pattern: Optional[str] = None
+    accepted_version_return_codes: tuple[int, ...] = (0,)
 
 
 # 软件名称与命令候选项集中维护。新增软件时，不需要修改预检算法。
 KNOWN_SOFTWARE: dict[str, SoftwareSpec] = {
-    "orca": SoftwareSpec("orca", ("orca",), ("--version",)),
+    # ORCA 6.1.1 会显示版本横幅，但把 --version 当作输入文件并返回 2。
+    # 因此这里只在识别到官方横幅时接受已知的 0/2 探测退出码；真正的
+    # 计算可用性仍应通过一个带成功标志的最小输入测试确认。
+    "orca": SoftwareSpec(
+        "orca",
+        ("orca",),
+        ("--version",),
+        r"\bProgram Version\s+\d+(?:\.\d+)+(?:\s*-\s*[A-Za-z]+)?",
+        (0, 2),
+    ),
     "gaussian16": SoftwareSpec("gaussian16", ("g16",)),
     "cp2k": SoftwareSpec(
         "cp2k",
@@ -216,7 +230,7 @@ class LocalEnvironmentPreflight:
                 message="该软件没有默认的安全版本查询命令，请显式提供 version_args",
             )
 
-        return self._check_version(config, executable, version_args)
+        return self._check_version(config, spec, executable, version_args)
 
     def check_many(self, configs: list[PreflightConfig]) -> list[PreflightResult]:
         """依次检查多个软件，并保持调用者传入的顺序。"""
@@ -243,6 +257,7 @@ class LocalEnvironmentPreflight:
     @staticmethod
     def _check_version(
         config: PreflightConfig,
+        spec: SoftwareSpec,
         executable: Path,
         version_args: tuple[str, ...],
     ) -> PreflightResult:
@@ -268,7 +283,20 @@ class LocalEnvironmentPreflight:
             )
 
         output = completed.stdout.strip()
-        if completed.returncode != 0:
+        matched_version: Optional[str] = None
+        if spec.version_pattern is not None:
+            match = re.search(spec.version_pattern, output, flags=re.MULTILINE)
+            if match is None:
+                return PreflightResult(
+                    software=config.software,
+                    status=PreflightStatus.VERSION_CHECK_FAILED,
+                    executable=executable,
+                    message="版本探测输出中没有识别到预期的软件版本横幅",
+                    version_output=output or None,
+                )
+            matched_version = match.group(0).strip()
+
+        if completed.returncode not in spec.accepted_version_return_codes:
             return PreflightResult(
                 software=config.software,
                 status=PreflightStatus.VERSION_CHECK_FAILED,
@@ -281,6 +309,10 @@ class LocalEnvironmentPreflight:
             software=config.software,
             status=PreflightStatus.READY,
             executable=executable,
-            message="可执行程序和版本探测均通过",
-            version_output=output or None,
+            message=(
+                "已识别版本横幅；该软件的版本探测退出码已知且可接受"
+                if completed.returncode != 0
+                else "可执行程序和版本探测均通过"
+            ),
+            version_output=matched_version or output or None,
         )

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Optional, Sequence
 
 from .api import Traversal
+from .batch import BatchExecutionConfig, JobPreparationConfig
 from .modules import (
     CleanupPolicy,
     DiscoveryConfig,
@@ -63,6 +64,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     discover.set_defaults(handler=_handle_discover)
 
+    prepare = subparsers.add_parser(
+        "prepare-jobs",
+        help="把输入文件安全复制到一任务一目录的 jobs 结构",
+    )
+    prepare.add_argument("input_root", type=Path, help="原始输入文件根目录")
+    prepare.add_argument("--jobs-root", required=True, type=Path)
+    prepare.add_argument("--extension", action="append", dest="extensions")
+    prepare.add_argument("--no-recursive", action="store_true")
+    prepare.add_argument("--manifest", type=Path)
+    prepare.add_argument("--json", action="store_true", dest="as_json")
+    prepare.set_defaults(handler=_handle_prepare_jobs)
+
     preflight = subparsers.add_parser(
         "check-environment",
         aliases=["check"],
@@ -107,6 +120,44 @@ def build_parser() -> argparse.ArgumentParser:
     local.add_argument("--failure-marker", action="append", default=[])
     local.add_argument("--overwrite-output", action="store_true")
     local.set_defaults(handler=_handle_local)
+
+    batch = subparsers.add_parser(
+        "run-batch",
+        help="准备输入目录并顺序执行本地批次",
+        description=(
+            "先安全建立一任务一目录，再逐个执行；科学软件参数可在 -- 后使用"
+            " {input_name} 等占位符"
+        ),
+    )
+    batch.add_argument("software", choices=("orca", "cp2k"))
+    batch.add_argument("input_root", type=Path, help="原始输入文件根目录")
+    batch.add_argument("--jobs-root", required=True, type=Path)
+    batch.add_argument("--extension", action="append", dest="extensions")
+    batch.add_argument("--no-recursive", action="store_true")
+    batch.add_argument("--manifest", type=Path)
+    batch.add_argument("--summary", type=Path)
+    batch.add_argument("--executable", type=Path)
+    batch.add_argument("--check-version", action="store_true")
+    batch.add_argument(
+        "--preflight-log",
+        type=Path,
+        default=Path("logs/preflight.log"),
+    )
+    batch.add_argument("--timeout", type=float)
+    batch.add_argument(
+        "--cleanup",
+        choices=tuple(policy.value for policy in CleanupPolicy),
+        default=CleanupPolicy.QUARANTINE.value,
+    )
+    batch.add_argument("--success-marker", action="append", default=None)
+    batch.add_argument("--failure-marker", action="append", default=None)
+    batch.add_argument(
+        "--rerun-failed",
+        action="store_true",
+        help="归档已有未通过验证的任务现场后重跑",
+    )
+    batch.add_argument("--stop-on-failure", action="store_true")
+    batch.set_defaults(handler=_handle_batch)
 
     multiwfn = subparsers.add_parser(
         "run-multiwfn",
@@ -168,6 +219,33 @@ def _handle_discover(args: argparse.Namespace) -> int:
     return 0
 
 
+def _handle_prepare_jobs(args: argparse.Namespace) -> int:
+    result = Traversal().prepare_jobs(
+        JobPreparationConfig(
+            input_root=args.input_root,
+            jobs_root=args.jobs_root,
+            extensions=tuple(args.extensions or (".inp",)),
+            recursive=not args.no_recursive,
+            manifest_file=args.manifest,
+        )
+    )
+    payload = {
+        "input_root": str(result.input_root),
+        "jobs_root": str(result.jobs_root),
+        "manifest_file": str(result.manifest_file),
+        "job_count": len(result.jobs),
+        "copied_count": result.copied_count,
+        "reused_count": result.reused_count,
+    }
+    if args.as_json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        print(f"任务准备完成：{len(result.jobs)}")
+        print(f"新复制：{result.copied_count}；安全复用：{result.reused_count}")
+        print(f"任务清单：{result.manifest_file}")
+    return 0
+
+
 def _handle_preflight(args: argparse.Namespace) -> int:
     traversal = Traversal()
     result = traversal.check_environment(
@@ -182,10 +260,13 @@ def _handle_preflight(args: argparse.Namespace) -> int:
     except PreflightFailedError:
         return 1
     print(f"环境预检通过：{result.software} ({result.executable})")
+    if result.version_output:
+        print(f"识别版本：{result.version_output}")
     return 0
 
 
 def _handle_local(args: argparse.Namespace) -> int:
+    _require_distinct_local_control_paths(args)
     traversal = Traversal()
     preflight = traversal.check_environment(
         PreflightConfig(software=args.software, executable=args.executable)
@@ -215,6 +296,116 @@ def _handle_local(args: argparse.Namespace) -> int:
     print(f"说明：{result.message}", file=stream)
     print(f"执行日志：{result.log_file}", file=stream)
     return 0 if result.successful else 1
+
+
+def _handle_batch(args: argparse.Namespace) -> int:
+    defaults = {
+        "orca": {
+            "arguments": ("{input_name}",),
+            "success": ("ORCA TERMINATED NORMALLY",),
+            "failure": ("ORCA finished by error termination",),
+        },
+        "cp2k": {
+            "arguments": ("-i", "{input_name}"),
+            "success": ("PROGRAM ENDED AT",),
+            "failure": (),
+        },
+    }[args.software]
+    software_arguments = tuple(args.software_arguments) or defaults["arguments"]
+    success_markers = tuple(args.success_marker or defaults["success"])
+    failure_markers = tuple(args.failure_marker or defaults["failure"])
+    jobs_root = args.jobs_root.expanduser().resolve(strict=False)
+    summary_file = args.summary or (jobs_root / "batch-summary.json")
+    input_root = args.input_root.expanduser().resolve(strict=False)
+    preflight_log = args.preflight_log.expanduser().resolve(strict=False)
+    if (
+        preflight_log == input_root
+        or input_root in preflight_log.parents
+        or preflight_log == jobs_root
+        or jobs_root in preflight_log.parents
+    ):
+        raise ValueError("批次预检日志必须位于输入根目录和 jobs 根目录之外")
+
+    traversal = Traversal()
+    preflight = traversal.check_environment(
+        PreflightConfig(
+            software=args.software,
+            executable=args.executable,
+            check_version=args.check_version,
+        )
+    )
+    try:
+        traversal.require_environment([preflight], args.preflight_log)
+    except PreflightFailedError:
+        return 1
+
+    preparation = traversal.prepare_jobs(
+        JobPreparationConfig(
+            input_root=args.input_root,
+            jobs_root=jobs_root,
+            extensions=tuple(args.extensions or (".inp",)),
+            recursive=not args.no_recursive,
+            manifest_file=args.manifest,
+        )
+    )
+    result = traversal.run_batch(
+        preflight,
+        preparation,
+        BatchExecutionConfig(
+            software=args.software,
+            summary_file=summary_file,
+            argument_template=software_arguments,
+            required_markers=success_markers,
+            failure_markers=failure_markers,
+            timeout_seconds=args.timeout,
+            cleanup_policy=CleanupPolicy(args.cleanup),
+            rerun_failed=args.rerun_failed,
+            stop_on_failure=args.stop_on_failure,
+        ),
+    )
+    successful = sum(
+        task.status.value in ("success", "skipped_success")
+        for task in result.tasks
+    )
+    failed = len(result.tasks) - successful
+    stream = sys.stdout if result.successful else sys.stderr
+    print(f"批次状态：{'success' if result.successful else 'incomplete'}", file=stream)
+    print(
+        f"任务总数：{len(result.tasks)}；成功或已完成：{successful}；其他：{failed}",
+        file=stream,
+    )
+    print(f"批次摘要：{result.summary_file}", file=stream)
+    return 0 if result.successful else 1
+
+
+def _require_distinct_local_control_paths(args: argparse.Namespace) -> None:
+    """Protect a run-local input/output/log before preflight can archive a log."""
+
+    workdir = args.workdir.expanduser().resolve(strict=False)
+
+    def resolve(path: Path) -> Path:
+        expanded = path.expanduser()
+        if not expanded.is_absolute():
+            expanded = workdir / expanded
+        return expanded.resolve(strict=False)
+
+    input_file = resolve(args.input)
+    output_file = resolve(args.output)
+    execution_log = resolve(args.execution_log)
+    preflight_log = args.preflight_log.expanduser().resolve(strict=False)
+    paths = {
+        "输入文件": input_file,
+        "输出文件": output_file,
+        "执行日志": execution_log,
+        "预检日志": preflight_log,
+    }
+    values = list(paths.items())
+    for index, (left_name, left_path) in enumerate(values):
+        for right_name, right_path in values[index + 1 :]:
+            if left_path == right_path:
+                raise ValueError(
+                    f"{left_name}和{right_name}不能使用同一路径：{left_path}"
+                )
 
 
 def _handle_multiwfn(args: argparse.Namespace) -> int:
@@ -259,7 +450,7 @@ def _handle_multiwfn(args: argparse.Namespace) -> int:
 
 
 def _split_forwarded_arguments(argv: list[str]) -> tuple[list[str], tuple[str, ...]]:
-    if argv and argv[0] == "run-local" and "--" in argv:
+    if argv and argv[0] in ("run-local", "run-batch") and "--" in argv:
         separator = argv.index("--")
         return argv[:separator], tuple(argv[separator + 1 :])
     return argv, ()

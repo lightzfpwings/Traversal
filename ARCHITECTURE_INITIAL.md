@@ -3,7 +3,7 @@
 ## 基线
 
 - 原始标签：`v0.1.0`
-- 封装维护版本：`0.1.1`
+- 当前兼容维护版本：`0.1.2`
 - Python：`>=3.9`
 - 运行时依赖：仅 Python 标准库
 - 原始模块逻辑：保持不变
@@ -42,6 +42,45 @@ CLI / wheel / pyz
 初代已有的日常入口：文件发现、环境预检、本地计算和 Multiwfn。其余模块继续通过
 Python API 调用。
 
+## 0.1.2 任务准备与顺序编排层
+
+`0.1.2` 保留上述边界，并新增一个只负责编排的 `chem_traversal.batch` 层：
+
+```text
+files/ or another input root
+  → FileDiscovery
+  → JobPreparer
+  → jobs/<relative-parent>/<input-prefix>/<input-file>
+  → batch-manifest.json
+
+one preflight gate
+  → SequentialBatchRunner
+  → LocalCalculationRunner (one task at a time)
+  → output marker validation
+  → atomic batch-summary.json update after every task
+```
+
+新增层不复制或改写步骤 1–3 的算法。它把已经测试的发现、预检、执行和标志验证组合为
+可直接使用的本地顺序批次。`prepare-jobs` 可单独运行；`run-batch` 执行同一准备逻辑后
+启动计算。
+
+安全规则：
+
+- 源输入保留原位，只向任务目录复制；
+- 嵌套输入保留相对层级，避免同名文件碰撞；
+- 复制前计算 SHA-256；相同目标可安全复用，内容不同时拒绝覆盖；
+- `jobs` 与输入根目录必须相互独立，防止递归发现复制品；
+- 已有输出通过标志验证时恢复跳过，未通过时默认阻塞；
+- `--rerun-failed` 会把旧任务现场移动到 `.previous/<timestamp>/` 后再运行；
+- 批次清单和状态摘要通过同目录临时文件加 `os.replace` 原子更新。
+- 任务目录解析后必须仍位于 jobs 根目录内，符号链接不能把写入重定向到外部路径。
+- 清单/摘要必须留在 jobs 根目录内但不能进入任务目录；批次预检日志必须位于输入和
+  jobs 根目录外；单任务输入、输出、执行日志和预检日志禁止路径别名。
+
+ORCA 版本探测属于预检兼容规则：只有输出匹配 `Program Version x.y...` 横幅且退出码为
+已知的 `0` 或 `2` 时才通过。这个身份/版本检查不能替代带
+`ORCA TERMINATED NORMALLY` 的真实烟雾计算。
+
 ## 分发形式
 
 - wheel：安装包和 `chem-traversal` 命令；
@@ -62,12 +101,18 @@ Python API 调用。
 - 预检失败和日志；
 - `--` 后外部参数转发与模拟成功执行。
 
-## 保留的初代限制
+`0.1.2` 在此基础上增加目录映射、SHA-256 冲突、符号链接边界、顺序执行、逐任务摘要、
+恢复跳过、失败阻塞/归档及 ORCA 6.1.1 版本探测回归测试。
 
-- 没有批次计划、统一 dry-run、状态持久化或恢复；
-- 没有 Slurm/PBS、并发和自动重试；
+## 0.1.2 仍保留的限制
+
+- 批次是单机顺序执行，不包含 Slurm/PBS 或并发资源调度；
+- 没有自动重试；失败重跑必须由用户显式指定 `--rerun-failed`；
+- `batch-summary.json` 是可恢复的任务摘要，不是事务型数据库，也不记录运行中进程 PID；
+- `prepare-jobs` 是安全准备步骤；`run-batch` 没有第二个 `--execute` 确认；
 - 初代 VMD 模块可能修改 `.vmdrc`；
 - 文件碰撞、日志覆盖和陈旧产物保护不等同于后续 Alpha 安全维护线；
 - CLI 不替用户判断科学参数、成功标志或结果是否科学可信。
 
-这些限制在用户手册中显式披露，不在 `0.1.1` 中大规模回写核心逻辑。
+这些限制在用户手册中显式披露；`0.1.2` 只增加必要的兼容编排，不把 0.2 架构重写
+合并到初代维护线。
