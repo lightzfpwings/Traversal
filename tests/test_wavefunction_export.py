@@ -106,6 +106,54 @@ class WavefunctionExporterTest(unittest.TestCase):
 
         self.assertEqual(result.status, WavefunctionExportStatus.VALIDATION_FAILED)
 
+    def test_overwrite_removes_stale_output_before_validation(self) -> None:
+        self.output.write_text("<Number of Nuclei>\n1\n", encoding="utf-8")
+        program = self._program("echo converter-did-not-create-output")
+        request = WavefunctionExportRequest(
+            calculation_result=self._calculation(),
+            source_file=self.source,
+            output_file=self.output,
+            wavefunction_format=WavefunctionFormat.WFX,
+            executable=program,
+            arguments=(),
+            log_file=self.log,
+            overwrite_output=True,
+        )
+
+        result = WavefunctionExporter().export(request)
+
+        self.assertEqual(result.status, WavefunctionExportStatus.OUTPUT_MISSING)
+        self.assertFalse(self.output.exists())
+
+    def test_existing_log_is_preserved_on_rejected_export(self) -> None:
+        self.log.write_text("历史日志", encoding="utf-8")
+        request = WavefunctionExportRequest(
+            calculation_result=self._calculation(successful=False),
+            source_file=self.source,
+            output_file=self.output,
+            wavefunction_format=WavefunctionFormat.WFX,
+            executable=self.root / "missing",
+            arguments=(),
+            log_file=self.log,
+        )
+
+        result = WavefunctionExporter().export(request)
+
+        self.assertEqual(result.status, WavefunctionExportStatus.CALCULATION_REJECTED)
+        self.assertEqual(self.log.read_text(encoding="utf-8"), "历史日志")
+
+    def test_log_cannot_alias_output(self) -> None:
+        with self.assertRaisesRegex(ValueError, "日志不能与输出"):
+            WavefunctionExportRequest(
+                calculation_result=self._calculation(),
+                source_file=self.source,
+                output_file=self.output,
+                wavefunction_format=WavefunctionFormat.WFX,
+                executable=self.root / "converter",
+                arguments=(),
+                log_file=self.output,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

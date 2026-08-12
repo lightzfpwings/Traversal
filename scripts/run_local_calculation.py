@@ -60,6 +60,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--overwrite-output", action="store_true", help="允许覆盖已经存在的输出文件"
     )
+    parser.add_argument(
+        "--overwrite-log", action="store_true", help="允许覆盖已经存在的执行日志"
+    )
     # 手工以 -- 为边界切分参数，避免专业软件自己的 -i 等选项被本程序解析。
     raw_arguments = sys.argv[1:]
     if "--" in raw_arguments:
@@ -96,6 +99,7 @@ def main() -> int:
         timeout_seconds=args.timeout,
         cleanup_policy=CleanupPolicy(args.cleanup),
         overwrite_output=args.overwrite_output,
+        overwrite_log=args.overwrite_log,
     )
     validator = OutputMarkerValidator(
         required_markers=tuple(args.success_marker),

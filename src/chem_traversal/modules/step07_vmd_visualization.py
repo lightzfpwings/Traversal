@@ -81,7 +81,11 @@ class BasicVmdScriptProvider:
 
 @dataclass(frozen=True)
 class VmdVisualizationRequest:
-    """一次 VMD 到 Tachyon 的可视化请求。"""
+    """一次 VMD 到 Tachyon 的可视化请求。
+
+    ``startup_commands`` 会被注入本次 Tcl 脚本，不会修改用户的 ``.vmdrc``。
+    ``expected_vmdrc_content`` 仅作为旧调用方兼容别名保留。
+    """
 
     structure_file: Path
     work_directory: Path
@@ -94,6 +98,7 @@ class VmdVisualizationRequest:
     tachyon_executable: Optional[Path] = None
     vmdrc_path: Optional[Path] = None
     expected_vmdrc_content: Optional[str] = None
+    startup_commands: Optional[str] = None
     resolution: tuple[int, int] = (1600, 1200)
     timeout_seconds: Optional[float] = 300.0
     overwrite_outputs: bool = False
@@ -137,11 +142,27 @@ class VmdVisualizationRequest:
             .resolve(strict=False),
         )
 
+        outputs = (self.script_file, self.scene_file, self.image_file, self.log_file)
+        if len(set(outputs)) != len(outputs):
+            raise ValueError("VMD 脚本、场景、图片和日志路径必须互不相同")
+        for path in outputs:
+            try:
+                path.relative_to(work_directory)
+            except ValueError as error:
+                raise ValueError(f"VMD 产物必须位于工作目录内：{path}") from error
+            if path == self.structure_file:
+                raise ValueError("VMD 产物不能覆盖结构输入文件")
+
         width, height = self.resolution
         if width <= 0 or height <= 0:
             raise ValueError("VMD 渲染分辨率必须大于 0")
         if self.timeout_seconds is not None and self.timeout_seconds <= 0:
             raise ValueError("VMD 可视化超时时间必须大于 0")
+        if (
+            self.startup_commands is not None
+            and self.expected_vmdrc_content is not None
+        ):
+            raise ValueError("startup_commands 与 expected_vmdrc_content 不能同时提供")
 
 
 @dataclass(frozen=True)
@@ -206,19 +227,7 @@ class VmdTachyonRenderer:
                 start_clock,
             )
 
-        try:
-            vmdrc_updated = self._sync_vmdrc(request)
-        except OSError as error:
-            return self._finish(
-                request,
-                VmdVisualizationStatus.INVALID_REQUEST,
-                (str(vmd_executable),),
-                (),
-                f"无法检查或修改 .vmdrc：{error}",
-                started_at,
-                start_clock,
-            )
-
+        self._prepare_outputs(request)
         script = request.script_provider.provide(
             VmdScriptContext(
                 structure_file=request.structure_file,
@@ -228,6 +237,9 @@ class VmdTachyonRenderer:
                 resolution=request.resolution,
             )
         )
+        startup_commands = request.startup_commands or request.expected_vmdrc_content
+        if startup_commands:
+            script = startup_commands.rstrip() + "\n" + script
         request.script_file.parent.mkdir(parents=True, exist_ok=True)
         request.script_file.write_text(script, encoding="utf-8")
 
@@ -318,7 +330,7 @@ class VmdTachyonRenderer:
             start_clock,
             vmd_return_code,
             tachyon_return_code,
-            vmdrc_updated,
+            False,
             "\n\n".join(log_parts),
         )
 
@@ -346,6 +358,13 @@ class VmdTachyonRenderer:
             request.image_file,
             request.log_file,
         )
+        directories = [
+            path for path in protected_outputs if path.exists() and path.is_dir()
+        ]
+        if directories:
+            return "VMD 产物路径不能是目录：" + ", ".join(
+                str(path) for path in directories
+            )
         if not request.overwrite_outputs:
             existing = [path for path in protected_outputs if path.exists()]
             if existing:
@@ -355,19 +374,19 @@ class VmdTachyonRenderer:
         return None
 
     @staticmethod
-    def _sync_vmdrc(request: VmdVisualizationRequest) -> bool:
-        if request.expected_vmdrc_content is None:
-            return False
-        existing = (
-            request.vmdrc_path.read_text(encoding="utf-8")
-            if request.vmdrc_path.is_file()
-            else None
-        )
-        if existing == request.expected_vmdrc_content:
-            return False
-        request.vmdrc_path.parent.mkdir(parents=True, exist_ok=True)
-        request.vmdrc_path.write_text(request.expected_vmdrc_content, encoding="utf-8")
-        return True
+    def _prepare_outputs(request: VmdVisualizationRequest) -> None:
+        """覆盖模式先清除旧产物，确保场景和图片来自本次运行。"""
+
+        if not request.overwrite_outputs:
+            return
+        for path in (
+            request.script_file,
+            request.scene_file,
+            request.image_file,
+            request.log_file,
+        ):
+            if path.exists() or path.is_symlink():
+                path.unlink()
 
     def _run_command(
         self, command: tuple[str, ...], request: VmdVisualizationRequest
@@ -429,6 +448,8 @@ class VmdTachyonRenderer:
             tachyon_return_code=tachyon_return_code,
             vmdrc_updated=vmdrc_updated,
         )
+        if request.log_file.exists() and not request.overwrite_outputs:
+            return result
         request.log_file.parent.mkdir(parents=True, exist_ok=True)
         report = "\n".join(
             (
@@ -440,7 +461,13 @@ class VmdTachyonRenderer:
                 f"VMD 脚本：{result.script_file}",
                 f"Tachyon 场景：{result.scene_file}",
                 f"图片文件：{result.image_file}",
-                f".vmdrc 已更新：{'是' if result.vmdrc_updated else '否'}",
+                f"用户 .vmdrc 已修改：{'是' if result.vmdrc_updated else '否'}",
+                "启动命令已注入："
+                + (
+                    "是"
+                    if (request.startup_commands or request.expected_vmdrc_content)
+                    else "否"
+                ),
                 f"VMD 命令：{shlex.join(result.vmd_command) if result.vmd_command else '无'}",
                 f"Tachyon 命令：{shlex.join(result.tachyon_command) if result.tachyon_command else '无'}",
                 f"VMD 退出码：{result.vmd_return_code if result.vmd_return_code is not None else '无'}",

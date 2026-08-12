@@ -123,6 +123,7 @@ class ExecutionRequest:
     cleanup_policy: CleanupPolicy = CleanupPolicy.QUARANTINE
     quarantine_directory_name: str = ".failed_artifacts"
     overwrite_output: bool = False
+    overwrite_log: bool = False
 
     def __post_init__(self) -> None:
         work_directory = Path(self.work_directory).expanduser().resolve(strict=False)
@@ -151,6 +152,12 @@ class ExecutionRequest:
             raise ValueError("运行超时时间必须大于 0")
         if not self.quarantine_directory_name.strip():
             raise ValueError("隔离目录名称不能为空")
+        if (
+            self.quarantine_directory_name in (".", "..")
+            or "/" in self.quarantine_directory_name
+            or "\\" in self.quarantine_directory_name
+        ):
+            raise ValueError("隔离目录名称不能包含路径分隔符或父目录引用")
         if any("\x00" in argument for argument in self.arguments):
             raise ValueError("命令参数不能包含空字符")
 
@@ -301,11 +308,33 @@ class LocalCalculationRunner:
             return f"工作目录不存在：{request.work_directory}"
         if not request.input_file.is_file():
             return f"原始输入文件不存在：{request.input_file}"
+        if not LocalCalculationRunner._is_within(
+            request.output_file, request.work_directory
+        ):
+            return f"输出文件必须位于工作目录内：{request.output_file}"
+        if not LocalCalculationRunner._is_within(
+            request.log_file, request.work_directory
+        ):
+            return f"执行日志必须位于工作目录内：{request.log_file}"
         if request.output_file == request.input_file:
             return "输入文件和输出文件不能是同一个文件"
+        if request.log_file == request.input_file:
+            return "输入文件和执行日志不能是同一个文件"
+        if request.log_file == request.output_file:
+            return "输出文件和执行日志不能是同一个文件"
         if request.output_file.exists() and not request.overwrite_output:
             return f"输出文件已经存在，且未允许覆盖：{request.output_file}"
+        if request.log_file.exists() and not request.overwrite_log:
+            return f"执行日志已经存在，且未允许覆盖：{request.log_file}"
         return None
+
+    @staticmethod
+    def _is_within(path: Path, directory: Path) -> bool:
+        try:
+            path.relative_to(directory)
+        except ValueError:
+            return False
+        return True
 
     def _finish_without_process(
         self,
@@ -416,6 +445,15 @@ class LocalCalculationRunner:
         result: ExecutionResult, request: ExecutionRequest, started_at: datetime
     ) -> None:
         """为成功或失败分支写入独立执行日志。"""
+
+        if (
+            request.log_file in (request.input_file, request.output_file)
+            or not LocalCalculationRunner._is_within(
+                request.log_file, request.work_directory
+            )
+            or (request.log_file.exists() and not request.overwrite_log)
+        ):
+            return
 
         request.log_file.parent.mkdir(parents=True, exist_ok=True)
         affected = (

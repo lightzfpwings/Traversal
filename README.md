@@ -1,7 +1,110 @@
 # Chem Traversal
 
-面向计算化学批量任务的模块化工作流项目。Python 负责文件发现、任务编排、
-状态管理和结果处理；Linux Shell 负责调用计算程序或提交集群任务。
+面向计算化学批量任务的模块化工作流项目。Python 负责文件发现、任务规划、
+状态记录和结果处理；当前雏形通过受控子进程执行本地程序，集群调度留给后续版本。
+
+## 文档 / Documentation
+
+| 文档 | 简体中文 | English |
+|---|---|---|
+| 用户手册 / User guide | [中文用户手册](docs/USER_GUIDE.zh-CN.md) | [English user guide](docs/USER_GUIDE.en.md) |
+| 入门教程 / Tutorial | [中文教程](docs/TUTORIAL.zh-CN.md) | [English tutorial](docs/TUTORIAL.en.md) |
+| Linux 部署 / Linux deployment | [本地服务器部署手册](INSTALL_LOCAL_SERVER.md) | English deployment content is included in the user guide |
+
+架构边界见 [ARCHITECTURE_PROTOTYPE.md](ARCHITECTURE_PROTOTYPE.md)，版本变更见
+[CHANGELOG.md](CHANGELOG.md)。
+
+## 当前版本
+
+```text
+软件版本：0.2.0a2.dev1
+架构版本：prototype-1
+状态 Schema：prototype-state-1
+发布阶段：Alpha 2 开发快照
+```
+
+`0.2.0a2.dev1` 在安全雏形上增加稳定 Python 门面、直接 CLI 子命令和单文件 `.pyz`
+封装，同时保留路径门禁、逐任务状态持久化和旧产物新鲜度保护。它用于验证新架构
+和执行初步任务，不代表完整生产版本。
+详细边界和后续路线见架构说明，版本变更见 CHANGELOG。
+
+## 封装形式
+
+- wheel/sdist：用于常规 Python 环境安装和分发；
+- `chem-traversal`：安装后的统一 CLI；
+- `chem-traversal-0.2.0a2.dev1.pyz`：无需安装 Traversal 的单文件入口，但仍需 Python 3.9+；
+- `Traversal`：供 Python 程序直接调用的无状态门面。
+
+构建单文件版本：
+
+```bash
+PYTHONPATH=src python3 scripts/build_standalone.py
+python3 dist/chem-traversal-0.2.0a2.dev1.pyz --version
+```
+
+Python 直接调用当前工作流：
+
+```python
+from pathlib import Path
+
+from chem_traversal import PrototypeWorkflowConfig, Traversal
+
+result = Traversal().run(
+    PrototypeWorkflowConfig(
+        root=Path("/data/project"),
+        extensions=(".inp",),
+        software="orca",
+        executable=Path("/opt/orca/orca"),
+        execute=False,
+    )
+)
+print(result.snapshot.status.value)
+```
+
+## 0.2.0a2.dev1 雏形快速使用
+
+安装后查看版本；单文件版本可把 `chem-traversal` 替换为
+`python3 chem-traversal-0.2.0a2.dev1.pyz`：
+
+```bash
+chem-traversal --version
+```
+
+没有安装项目时也可以：
+
+```bash
+PYTHONPATH=src python3 -m chem_traversal --version
+```
+
+默认只发现文件、生成任务计划并预检软件，不启动计算：
+
+```bash
+PYTHONPATH=src python3 -m chem_traversal prototype \
+  --root /data/project \
+  --extension .inp \
+  --software orca \
+  --executable /opt/orca/orca
+```
+
+状态默认写入 `/data/project/.traversal/prototype-state.json`。确认计划后，可以显式
+执行，并提供正常结束标志：
+
+```bash
+PYTHONPATH=src python3 -m chem_traversal prototype \
+  --root /data/project \
+  --extension .inp \
+  --software orca \
+  --executable /opt/orca/orca \
+  --execute \
+  --software-arg '{input_name}' \
+  --success-marker 'ORCA TERMINATED NORMALLY'
+```
+
+状态文件不能与输入、输出、日志或可执行文件共用路径；已有非 Traversal JSON
+文件也不会被状态存储覆盖。输出与日志默认都禁止覆盖，确需重跑时分别使用
+`--overwrite-output` 和 `--overwrite-log`。
+
+雏形只做顺序执行。并发、恢复、调度器、自动重试和真实 LLM 调用留给后续版本。
 
 ## 当前模块
 
@@ -256,8 +359,8 @@ Multiwfn 原始终端日志。
 并在系统存在 Tachyon 时继续渲染图片。模块的执行顺序如下：
 
 1. 检查 VMD 是否存在；找不到 VMD 时直接停止。
-2. 检查 `~/.vmdrc` 或调用方指定的 `.vmdrc`，内容与预设不一致时先覆盖更新。
-3. 生成 VMD Tcl 脚本，并使用 `vmd -dispdev text -e render.vmd` 执行。
+2. 把可选启动命令注入本次 VMD Tcl 脚本，不修改用户的 `~/.vmdrc`。
+3. 使用 `vmd -dispdev text -e render.vmd` 执行生成的脚本。
 4. 校验 VMD 是否生成 Tachyon 场景文件。
 5. 检查 Tachyon 是否存在；不存在时返回 `scene_exported`，保留场景文件并停止。
 6. 存在 Tachyon 时调用渲染器输出图片。
