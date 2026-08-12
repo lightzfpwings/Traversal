@@ -11,7 +11,7 @@ from chem_traversal.persistence import JsonStateStore
 
 
 class PrototypeWorkflowTest(unittest.TestCase):
-    """覆盖 0.2.0a2.dev0 的发现、规划、预检、执行和状态持久化链路。"""
+    """覆盖 0.2.0a2.dev1 的发现、规划、预检、执行和状态持久化链路。"""
 
     def setUp(self) -> None:
         self.temporary_directory = TemporaryDirectory()
@@ -114,7 +114,7 @@ class PrototypeWorkflowTest(unittest.TestCase):
             )
 
     def test_version_constants_describe_alpha_prototype(self) -> None:
-        self.assertEqual(__version__, "0.2.0a2.dev0")
+        self.assertEqual(__version__, "0.2.0a2.dev1")
         self.assertEqual(ARCHITECTURE_VERSION, "prototype-1")
         self.assertEqual(STATE_SCHEMA_VERSION, "prototype-state-1")
 

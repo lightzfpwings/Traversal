@@ -2,7 +2,7 @@
 
 English | [简体中文](TUTORIAL.zh-CN.md)
 
-This tutorial exercises the complete unified `0.2.0a2.dev0` path with a local mock program, so
+This tutorial exercises the complete unified `0.2.0a2.dev1` path with a local mock program, so
 ORCA, CP2K, and other scientific packages are not required. Afterward, you can replace the mock
 program with a real executable.
 
@@ -20,6 +20,18 @@ chem-traversal --version
 
 You may also skip installation and retain `PYTHONPATH=src python3 -m chem_traversal` at the start
 of later commands.
+
+You can also build the same single-file form used by the packaged initial release:
+
+```bash
+PYTHONPATH=src python3 scripts/build_standalone.py \
+  --output /tmp/chem-traversal-0.2.0a2.dev1.pyz
+python3 /tmp/chem-traversal-0.2.0a2.dev1.pyz --version
+```
+
+When following the tutorial with the `.pyz`, replace every later `chem-traversal` invocation with
+`python3 /tmp/chem-traversal-0.2.0a2.dev1.pyz`. Traversal itself does not need installation, but
+Python 3.9 or later is still required.
 
 ## 2. Create a tutorial input and mock program
 
@@ -77,7 +89,7 @@ python3 -m json.tool \
 
 Confirm that:
 
-- `package_version` is `0.2.0a2.dev0`;
+- `package_version` is `0.2.0a2.dev1`;
 - `workflow_status` is `planned`;
 - `tasks[0].input_file` points to `water.inp`;
 - `tasks[0].output_file` points to `water.out`;

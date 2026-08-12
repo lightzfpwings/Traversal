@@ -1,13 +1,13 @@
-# Traversal 0.2.0a2.dev0 架构雏形
+# Traversal 0.2.0a2.dev1 架构雏形
 
 ## 版本标识
 
-- 软件版本：`0.2.0a2.dev0`
+- 软件版本：`0.2.0a2.dev1`
 - 架构版本：`prototype-1`
 - 状态文件 Schema：`prototype-state-1`
 - 发布阶段：Alpha 2 开发快照，不代表正式生产版本
 
-`0.2.0a2.dev0` 使用 PEP 440 版本格式，含义是 `0.2.0 alpha 2` 的首个开发快照。
+`0.2.0a2.dev1` 使用 PEP 440 版本格式，含义是 `0.2.0 alpha 2` 的第二个开发快照。
 软件版本、架构版本和状态文件版本分别记录，后续可以在不混淆数据兼容性的情况下
 逐步升级。
 
@@ -34,8 +34,13 @@ planning/        从 DiscoveredFile 生成 TaskSpec
 orchestration/   串联发现、预检和顺序执行
 persistence/     原子 JSON 状态存储
 interfaces/      统一 CLI 和 Python 模块入口
+api.py           稳定的无状态 Traversal 直接调用门面
 llm_gateway/     只定义待校验提案接口，不调用模型
 ```
+
+发布层同时提供 wheel、sdist 和标准库 `zipapp` 生成的 `.pyz`。`.pyz` 封装 Traversal
+源码与命令入口，不封装 Python 解释器、专业计算软件或许可证；目标环境仍需 Python 3.9+
+以及用户自行安装的软件。
 
 现有 `modules/step01...step07` 暂时保留，用作已经测试过的底层实现。雏形编排器
 首先复用文件发现、环境预检和本地执行三个模块。等新契约稳定后，再逐步迁移波函数

@@ -29,7 +29,7 @@ from chem_traversal.planning import SimpleTaskPlanner
 
 @dataclass(frozen=True)
 class PrototypeWorkflowConfig:
-    """0.2.0a2.dev0 雏形支持的最小配置。"""
+    """0.2.0a2.dev1 雏形支持的最小配置。"""
 
     root: Path
     extensions: tuple[str, ...]

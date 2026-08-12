@@ -2,7 +2,7 @@
 
 English | [简体中文](USER_GUIDE.zh-CN.md)
 
-Applies to: `0.2.0a2.dev0`
+Applies to: `0.2.0a2.dev1`
 
 Architecture: `prototype-1`
 
@@ -30,7 +30,50 @@ VMD, and Tachyon are not distributed with this project.
 
 ## 2. Installation
 
-### 2.1 Editable installation
+### 2.1 Install the wheel
+
+After downloading the wheel from the Release, install it in an isolated environment:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install ./chem_traversal-0.2.0a2.dev1-py3-none-any.whl
+chem-traversal --version
+```
+
+Expected version output:
+
+```text
+chem-traversal 0.2.0a2.dev1 (prototype-1)
+```
+
+The wheel installs both the `chem-traversal` command and the importable `chem_traversal` package.
+
+### 2.2 Single-file `.pyz`
+
+Following the initial release's packaging strategy, build a single-file application with the
+Python standard library:
+
+```bash
+PYTHONPATH=src python3 scripts/build_standalone.py \
+  --output dist/chem-traversal-0.2.0a2.dev1.pyz
+python3 dist/chem-traversal-0.2.0a2.dev1.pyz --version
+```
+
+Copy the resulting `.pyz` to another machine and run it without installing Traversal:
+
+```bash
+python3 chem-traversal-0.2.0a2.dev1.pyz prototype --help
+```
+
+The target still needs Python 3.9 or later. The archive does not contain ORCA, Gaussian, CP2K,
+VASP, Multiwfn, VMD, Tachyon, or licenses. In later examples, replace `chem-traversal` with
+`python3 /absolute/path/chem-traversal-0.2.0a2.dev1.pyz` when using this form.
+
+### 2.3 Editable installation
+
+For development or source modifications:
 
 ```bash
 python3 -m venv .venv
@@ -40,13 +83,7 @@ python -m pip install -e .
 chem-traversal --version
 ```
 
-Expected version output:
-
-```text
-chem-traversal 0.2.0a2.dev0 (prototype-1)
-```
-
-### 2.2 Run directly from source
+### 2.4 Run directly from source
 
 ```bash
 PYTHONPATH=src python3 -m chem_traversal --version
@@ -55,7 +92,36 @@ PYTHONPATH=src python3 -m chem_traversal --version
 For Linux server deployment details, see the
 [local server deployment guide](../INSTALL_LOCAL_SERVER.md), currently maintained in Chinese.
 
-## 3. Unified CLI
+## 3. Direct Python calls
+
+The top-level `Traversal` facade owns no hidden mutable state. Its `run` method calls the current
+unified workflow. `execute=False` makes this example a dry run:
+
+```python
+from pathlib import Path
+
+from chem_traversal import PrototypeWorkflowConfig, Traversal
+
+result = Traversal().run(
+    PrototypeWorkflowConfig(
+        root=Path("/data/project"),
+        extensions=(".inp",),
+        software="orca",
+        executable=Path("/opt/orca/orca"),
+        execute=False,
+    )
+)
+
+print(result.snapshot.status.value)
+print(result.state_file)
+```
+
+The facade also exposes `discover`, `check_environment`, `require_environment`, `run_local`,
+`export_wavefunction`, `analyze_multiwfn`, `parse_result`, and `render_vmd`, returning the original
+tested result contracts. Scientific parameters, success criteria, and overwrite permissions remain
+explicit caller responsibilities.
+
+## 4. Unified CLI
 
 The installed command is:
 
@@ -69,7 +135,17 @@ Without installation, use:
 PYTHONPATH=src python3 -m chem_traversal prototype [options]
 ```
 
-### 3.1 Required options
+The packaged CLI also provides:
+
+| Subcommand | Purpose |
+|---|---|
+| `prototype` | Discover, plan, preflight, dry-run or execute sequentially, and save state |
+| `discover` | Discover inputs only, with optional JSON output |
+| `check-environment` | Run software preflight independently |
+| `run-local` | Run one local task with an explicit result-validation policy |
+| `run-multiwfn` | Run reviewed Multiwfn commands on an existing text wavefunction |
+
+### 4.1 Required options
 
 | Option | Meaning |
 |---|---|
@@ -77,7 +153,7 @@ PYTHONPATH=src python3 -m chem_traversal prototype [options]
 | `--extension EXT` | Input extension; may be repeated |
 | `--software NAME` | `orca`, `gaussian16`, `cp2k`, `vasp`, or `multiwfn` |
 
-### 3.2 Discovery and planning options
+### 4.2 Discovery and planning options
 
 | Option | Default | Meaning |
 |---|---:|---|
@@ -100,7 +176,7 @@ Software arguments support these placeholders:
 
 Use the equals form for values beginning with `-`, for example `--software-arg=-i`.
 
-### 3.3 Execution and validation options
+### 4.3 Execution and validation options
 
 | Option | Meaning |
 |---|---|
@@ -118,9 +194,9 @@ When `--execute` is used, provide at least one success marker or explicitly use
 `--allow-exit-code-only`. For real scientific calculations, prefer the program's normal
 termination marker instead of relying on the exit code alone.
 
-## 4. Operating modes
+## 5. Operating modes
 
-### 4.1 Dry run by default
+### 5.1 Dry run by default
 
 ```bash
 chem-traversal prototype \
@@ -133,7 +209,7 @@ chem-traversal prototype \
 A dry run discovers files, creates a task plan, checks the executable, and writes state without
 starting the scientific program.
 
-### 4.2 Sequential execution
+### 5.2 Sequential execution
 
 ```bash
 chem-traversal prototype \
@@ -148,7 +224,7 @@ chem-traversal prototype \
 
 Tasks are sorted by relative path and executed one at a time. This version has no concurrency.
 
-### 4.3 CP2K argument example
+### 5.3 CP2K argument example
 
 ```bash
 chem-traversal prototype \
@@ -162,7 +238,7 @@ chem-traversal prototype \
   --success-marker 'PROGRAM ENDED AT'
 ```
 
-## 5. State and exit codes
+## 6. State and exit codes
 
 The state file records package and schema versions, plan ID, root, task arguments, input/output/log
 paths, task states, exit codes, durations, and summary counts. A snapshot is atomically saved after
@@ -183,7 +259,7 @@ CLI exit codes:
 - `1`: preflight failure, task failure, or partial failure;
 - `2`: configuration error or safety-gate rejection.
 
-## 6. File-safety rules
+## 7. File-safety rules
 
 - The state file cannot alias an input, output, log, or executable;
 - an existing state file must contain a compatible Traversal schema before it can be replaced;
@@ -197,7 +273,7 @@ CLI exit codes:
 
 Keep an independent backup of valuable inputs and inspect the default dry-run plan before executing.
 
-## 7. Failed-run artifact policies
+## 8. Failed-run artifact policies
 
 - `keep`: retain everything produced by the run;
 - `quarantine`: the default; move newly created, unprotected top-level entries to
@@ -208,9 +284,22 @@ Keep an independent backup of valuable inputs and inspect the default dry-run pl
 The cleaner protects inputs, primary output, execution log, explicit protected paths, and files
 that existed before the run.
 
-## 8. Compatibility scripts
+## 9. Direct subcommands and compatibility scripts
 
-The unified CLI does not yet orchestrate every legacy stage, so three scripts remain available:
+The packaged CLI can invoke common legacy modules without locating repository scripts:
+
+```bash
+chem-traversal discover /data/project --extension .inp --json
+chem-traversal check-environment orca --executable /opt/orca/orca
+chem-traversal run-local --help
+chem-traversal run-multiwfn --help
+```
+
+`run-local` requires at least one `--success-marker`, or explicit
+`--allow-exit-code-only`. `--overwrite-output` and `--overwrite-log` independently control output
+and log replacement.
+
+The full source still contains three compatibility scripts:
 
 ```bash
 PYTHONPATH=src python3 scripts/check_environment.py --help
@@ -222,11 +311,13 @@ PYTHONPATH=src python3 scripts/run_multiwfn_analysis.py --help
 - `run_local_calculation.py`: run one preflighted local calculation;
 - `run_multiwfn_analysis.py`: pass a reviewed command file to Multiwfn.
 
-## 9. Testing and troubleshooting
+## 10. Testing and troubleshooting
 
 ```bash
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 PYTHONPATH=src python3 -m chem_traversal prototype --help
+PYTHONPATH=src python3 scripts/build_standalone.py --output /tmp/chem-traversal.pyz
+python3 /tmp/chem-traversal.pyz --version
 ```
 
 Common problems:
@@ -238,7 +329,7 @@ Common problems:
 - “task artifact path conflict”: adjust the extension set, suffixes, or directory layout;
 - “incompatible state schema”: preserve the old state and choose a new state path.
 
-## 10. Not supported yet
+## 11. Not supported yet
 
 - SQLite-backed resume and checkpoint continuation;
 - automatic retries, recovery, or resource escalation;

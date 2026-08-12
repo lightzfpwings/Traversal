@@ -2,7 +2,7 @@
 
 [English](TUTORIAL.en.md) | 简体中文
 
-本教程使用一个本地模拟程序演示 `0.2.0a2.dev0` 的完整统一链路，不需要安装 ORCA、
+本教程使用一个本地模拟程序演示 `0.2.0a2.dev1` 的完整统一链路，不需要安装 ORCA、
 CP2K 或其他专业软件。完成后，你可以把模拟程序替换成真实软件路径。
 
 ## 1. 准备环境
@@ -18,6 +18,17 @@ chem-traversal --version
 ```
 
 也可以不安装，并在后续命令前保留 `PYTHONPATH=src python3 -m chem_traversal`。
+
+还可以构建与初代封装方式一致的单文件版本：
+
+```bash
+PYTHONPATH=src python3 scripts/build_standalone.py \
+  --output /tmp/chem-traversal-0.2.0a2.dev1.pyz
+python3 /tmp/chem-traversal-0.2.0a2.dev1.pyz --version
+```
+
+使用 `.pyz` 完成本教程时，把后续所有 `chem-traversal` 替换为
+`python3 /tmp/chem-traversal-0.2.0a2.dev1.pyz`。它无需安装 Traversal，但仍需 Python 3.9+。
 
 ## 2. 创建教程输入和模拟程序
 
@@ -73,7 +84,7 @@ python3 -m json.tool \
 
 确认以下字段：
 
-- `package_version` 为 `0.2.0a2.dev0`；
+- `package_version` 为 `0.2.0a2.dev1`；
 - `workflow_status` 为 `planned`；
 - `tasks[0].input_file` 指向 `water.inp`；
 - `tasks[0].output_file` 指向 `water.out`；

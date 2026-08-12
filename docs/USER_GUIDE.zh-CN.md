@@ -2,7 +2,7 @@
 
 [English](USER_GUIDE.en.md) | 简体中文
 
-适用版本：`0.2.0a2.dev0`
+适用版本：`0.2.0a2.dev1`
 
 架构版本：`prototype-1`
 
@@ -28,7 +28,49 @@ Traversal 本身只使用 Python 标准库。ORCA、Gaussian、CP2K、VASP、Mul
 
 ## 2. 安装
 
-### 2.1 可编辑安装
+### 2.1 wheel 安装
+
+从 Release 下载 wheel 后，在独立虚拟环境中安装：
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install ./chem_traversal-0.2.0a2.dev1-py3-none-any.whl
+chem-traversal --version
+```
+
+预期版本输出：
+
+```text
+chem-traversal 0.2.0a2.dev1 (prototype-1)
+```
+
+wheel 安装会提供 `chem-traversal` 命令和可直接导入的 `chem_traversal` Python 包。
+
+### 2.2 单文件 `.pyz`
+
+参考初代封装策略，当前版本可以使用 Python 标准库构建单文件应用：
+
+```bash
+PYTHONPATH=src python3 scripts/build_standalone.py \
+  --output dist/chem-traversal-0.2.0a2.dev1.pyz
+python3 dist/chem-traversal-0.2.0a2.dev1.pyz --version
+```
+
+构建后的 `.pyz` 可以复制到另一台机器直接运行，无需安装 Traversal：
+
+```bash
+python3 chem-traversal-0.2.0a2.dev1.pyz prototype --help
+```
+
+`.pyz` 仍要求目标机器具有 Python 3.9+，也不会包含 ORCA、Gaussian、CP2K、VASP、
+Multiwfn、VMD、Tachyon 或许可证。后续命令中的 `chem-traversal` 可以替换为
+`python3 /完整路径/chem-traversal-0.2.0a2.dev1.pyz`。
+
+### 2.3 可编辑安装
+
+开发或修改源码时：
 
 ```bash
 python3 -m venv .venv
@@ -38,13 +80,7 @@ python -m pip install -e .
 chem-traversal --version
 ```
 
-预期版本输出：
-
-```text
-chem-traversal 0.2.0a2.dev0 (prototype-1)
-```
-
-### 2.2 不安装直接运行
+### 2.4 不安装直接运行
 
 ```bash
 PYTHONPATH=src python3 -m chem_traversal --version
@@ -52,7 +88,35 @@ PYTHONPATH=src python3 -m chem_traversal --version
 
 服务器部署细节见 [本地服务器部署手册](../INSTALL_LOCAL_SERVER.md)。
 
-## 3. 统一命令行
+## 3. Python 直接调用
+
+顶层 `Traversal` 门面不会保存隐藏的可变状态。`run` 调用当前统一工作流，默认
+`execute=False`，因此下面的示例只演练：
+
+```python
+from pathlib import Path
+
+from chem_traversal import PrototypeWorkflowConfig, Traversal
+
+result = Traversal().run(
+    PrototypeWorkflowConfig(
+        root=Path("/data/project"),
+        extensions=(".inp",),
+        software="orca",
+        executable=Path("/opt/orca/orca"),
+        execute=False,
+    )
+)
+
+print(result.snapshot.status.value)
+print(result.state_file)
+```
+
+门面还提供 `discover`、`check_environment`、`require_environment`、`run_local`、
+`export_wavefunction`、`analyze_multiwfn`、`parse_result` 和 `render_vmd`，返回原有
+经过测试的数据契约。科学参数、成功判据和覆盖许可仍必须由调用方显式提供。
+
+## 4. 统一命令行
 
 当前统一命令为：
 
@@ -66,7 +130,17 @@ chem-traversal prototype [选项]
 PYTHONPATH=src python3 -m chem_traversal prototype [选项]
 ```
 
-### 3.1 必需参数
+封装 CLI 同时提供：
+
+| 子命令 | 用途 |
+|---|---|
+| `prototype` | 发现、规划、预检、dry-run 或顺序执行并保存状态 |
+| `discover` | 只发现输入文件，可输出 JSON |
+| `check-environment` | 单独执行软件预检 |
+| `run-local` | 执行一个本地任务，要求显式结果验证策略 |
+| `run-multiwfn` | 对已有文本波函数运行审核后的 Multiwfn 命令 |
+
+### 4.1 必需参数
 
 | 参数 | 含义 |
 |---|---|
@@ -74,7 +148,7 @@ PYTHONPATH=src python3 -m chem_traversal prototype [选项]
 | `--extension EXT` | 输入扩展名，可以重复提供 |
 | `--software NAME` | 软件名称：`orca`、`gaussian16`、`cp2k`、`vasp` 或 `multiwfn` |
 
-### 3.2 发现与规划参数
+### 4.2 发现与规划参数
 
 | 参数 | 默认值 | 含义 |
 |---|---:|---|
@@ -97,7 +171,7 @@ PYTHONPATH=src python3 -m chem_traversal prototype [选项]
 
 参数值以 `-` 开头时使用等号形式，例如 `--software-arg=-i`。
 
-### 3.3 执行与验证参数
+### 4.3 执行与验证参数
 
 | 参数 | 含义 |
 |---|---|
@@ -114,9 +188,9 @@ PYTHONPATH=src python3 -m chem_traversal prototype [选项]
 使用 `--execute` 时，必须至少提供一个成功标志，或显式使用
 `--allow-exit-code-only`。对真实科学计算，推荐使用软件的正常结束标志，不要只依赖退出码。
 
-## 4. 运行模式
+## 5. 运行模式
 
-### 4.1 默认演练
+### 5.1 默认演练
 
 ```bash
 chem-traversal prototype \
@@ -128,7 +202,7 @@ chem-traversal prototype \
 
 演练会发现文件、生成任务计划、检查软件并写入状态，但不会启动计算程序。
 
-### 4.2 顺序执行
+### 5.2 顺序执行
 
 ```bash
 chem-traversal prototype \
@@ -143,7 +217,7 @@ chem-traversal prototype \
 
 任务按相对路径稳定排序并逐个执行。当前没有并发执行。
 
-### 4.3 CP2K 参数示例
+### 5.3 CP2K 参数示例
 
 ```bash
 chem-traversal prototype \
@@ -157,7 +231,7 @@ chem-traversal prototype \
   --success-marker 'PROGRAM ENDED AT'
 ```
 
-## 5. 状态与退出码
+## 6. 状态与退出码
 
 状态文件包含软件版本、Schema、计划 ID、根目录、任务参数、输入/输出/日志位置、
 任务状态、退出码、耗时和汇总。每个任务开始、结束或被跳过后都会立即原子保存快照。
@@ -177,7 +251,7 @@ CLI 退出码：
 - `1`：预检失败、执行失败或部分失败；
 - `2`：配置或安全门禁拒绝。
 
-## 6. 文件安全规则
+## 7. 文件安全规则
 
 - 状态文件不能与输入、输出、日志或软件可执行文件共用路径；
 - 已有状态文件必须包含兼容的 Traversal Schema，否则拒绝覆盖；
@@ -190,7 +264,7 @@ CLI 退出码：
 
 建议始终保留输入文件的独立备份，并先使用默认演练检查计划。
 
-## 7. 失败现场处理
+## 8. 失败现场处理
 
 - `keep`：保留本次运行产生的所有文件；
 - `quarantine`：默认选项，把本次新增且未受保护的顶层条目移动到
@@ -199,9 +273,22 @@ CLI 退出码：
 
 输入、主输出、执行日志、显式保护路径和运行前已有文件不会被清理器删除。
 
-## 8. 兼容脚本
+## 9. 直接子命令与兼容脚本
 
-统一 CLI 尚未编排所有旧模块，因此保留三个脚本：
+封装版可以直接调用常用旧模块，无需找到仓库脚本：
+
+```bash
+chem-traversal discover /data/project --extension .inp --json
+chem-traversal check-environment orca --executable /opt/orca/orca
+chem-traversal run-local --help
+chem-traversal run-multiwfn --help
+```
+
+`run-local` 必须至少提供一个 `--success-marker`，或显式使用
+`--allow-exit-code-only`。输出和日志覆盖分别由 `--overwrite-output` 与
+`--overwrite-log` 控制。
+
+完整源码中仍保留三个兼容脚本：
 
 ```bash
 PYTHONPATH=src python3 scripts/check_environment.py --help
@@ -213,11 +300,13 @@ PYTHONPATH=src python3 scripts/run_multiwfn_analysis.py --help
 - `run_local_calculation.py`：执行一个已预检的本地计算；
 - `run_multiwfn_analysis.py`：把审核后的命令文件传给 Multiwfn。
 
-## 9. 测试与诊断
+## 10. 测试与诊断
 
 ```bash
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 PYTHONPATH=src python3 -m chem_traversal prototype --help
+PYTHONPATH=src python3 scripts/build_standalone.py --output /tmp/chem-traversal.pyz
+python3 /tmp/chem-traversal.pyz --version
 ```
 
 常见问题：
@@ -229,7 +318,7 @@ PYTHONPATH=src python3 -m chem_traversal prototype --help
 - “任务产物路径冲突”：调整扩展名组合、后缀或目录结构；
 - “状态 Schema 不兼容”：保留旧状态文件，选择新的状态路径，不要直接覆盖。
 
-## 10. 当前不支持的能力
+## 11. 当前不支持的能力
 
 - SQLite 状态恢复和断点续跑；
 - 自动重试、错误修复与资源升级；

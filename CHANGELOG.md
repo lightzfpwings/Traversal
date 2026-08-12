@@ -2,6 +2,22 @@
 
 版本遵循 PEP 440；预发布版本不视为生产稳定版本。
 
+## 0.2.0a2.dev1 - 2026-08-11
+
+Alpha 2 的封装开发快照。
+
+### Added
+
+- 顶层 `Traversal` Python 门面，统一暴露当前工作流和七个已测试旧模块。
+- `discover`、`check-environment`、`run-local`、`run-multiwfn` 直接 CLI 子命令。
+- 基于标准库 `zipapp` 的单文件 `.pyz` 构建脚本。
+- Python 门面、直接 CLI、`.pyz` 版本与退出码回归测试。
+
+### Changed
+
+- wheel、源码、Python API 与 `.pyz` 的中英文安装和调用说明保持一致。
+- `run-local` CLI 要求成功标志，或显式接受仅按退出码验证。
+
 ## 0.2.0a2.dev0 - 2026-08-10
 
 Alpha 2 的首个安全修复开发快照。

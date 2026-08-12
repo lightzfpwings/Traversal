@@ -1,6 +1,6 @@
 # Traversal 本地服务器部署手册
 
-适用软件版本：`0.2.0a2.dev0`；架构版本：`prototype-1`。
+适用软件版本：`0.2.0a2.dev1`；架构版本：`prototype-1`。
 
 本文档面向 Linux 本地服务器部署。当前 Traversal 是 Python 命令行工作流项目，
 不是常驻 Web 服务；部署完成后通过脚本调用 ORCA、Gaussian16、CP2K、VASP、
@@ -82,6 +82,25 @@ export PYTHONPATH=/opt/traversal/src
 
 后续命令都在同一个终端会话里执行即可。
 
+### 单文件 `.pyz` 方式
+
+如果不希望安装 Traversal，可以在开发机或服务器源码目录构建单文件版本：
+
+```bash
+cd /opt/traversal
+PYTHONPATH=src python3 scripts/build_standalone.py \
+  --output /opt/traversal/chem-traversal-0.2.0a2.dev1.pyz
+python3 /opt/traversal/chem-traversal-0.2.0a2.dev1.pyz --version
+```
+
+也可以只把构建好的 `.pyz` 上传到服务器。它不需要 `pip install`，但仍要求 Python
+3.9+，也不会包含 ORCA、CP2K、Multiwfn 等外部软件和许可证。后续示例中的
+`chem-traversal` 可以替换为：
+
+```bash
+python3 /opt/traversal/chem-traversal-0.2.0a2.dev1.pyz
+```
+
 ## 5. 配置外部软件路径
 
 可以把外部软件加入 `PATH`，例如：
@@ -97,13 +116,14 @@ export PATH=/opt/Multiwfn:$PATH
 
 ## 6. 部署验证
 
-先确认实际部署版本：
+先确认实际部署版本。安装版、源码版和 `.pyz` 三种方式任选其一：
 
 ```bash
 PYTHONPATH=src python3 -m chem_traversal --version
+python3 /opt/traversal/chem-traversal-0.2.0a2.dev1.pyz --version
 ```
 
-预期输出包含 `chem-traversal 0.2.0a2.dev0 (prototype-1)`。
+预期输出包含 `chem-traversal 0.2.0a2.dev1 (prototype-1)`。
 
 先验证 Python 模块：
 

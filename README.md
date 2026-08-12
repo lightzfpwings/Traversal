@@ -17,19 +17,54 @@
 ## 当前版本
 
 ```text
-软件版本：0.2.0a2.dev0
+软件版本：0.2.0a2.dev1
 架构版本：prototype-1
 状态 Schema：prototype-state-1
 发布阶段：Alpha 2 开发快照
 ```
 
-`0.2.0a2.dev0` 在原有架构雏形上增加路径与产物冲突门禁、状态文件识别、逐任务
-状态持久化和旧产物新鲜度保护。它用于验证新架构和执行初步任务，不代表完整生产版本。
+`0.2.0a2.dev1` 在安全雏形上增加稳定 Python 门面、直接 CLI 子命令和单文件 `.pyz`
+封装，同时保留路径门禁、逐任务状态持久化和旧产物新鲜度保护。它用于验证新架构
+和执行初步任务，不代表完整生产版本。
 详细边界和后续路线见架构说明，版本变更见 CHANGELOG。
 
-## 0.2.0a2.dev0 雏形快速使用
+## 封装形式
 
-安装后查看版本：
+- wheel/sdist：用于常规 Python 环境安装和分发；
+- `chem-traversal`：安装后的统一 CLI；
+- `chem-traversal-0.2.0a2.dev1.pyz`：无需安装 Traversal 的单文件入口，但仍需 Python 3.9+；
+- `Traversal`：供 Python 程序直接调用的无状态门面。
+
+构建单文件版本：
+
+```bash
+PYTHONPATH=src python3 scripts/build_standalone.py
+python3 dist/chem-traversal-0.2.0a2.dev1.pyz --version
+```
+
+Python 直接调用当前工作流：
+
+```python
+from pathlib import Path
+
+from chem_traversal import PrototypeWorkflowConfig, Traversal
+
+result = Traversal().run(
+    PrototypeWorkflowConfig(
+        root=Path("/data/project"),
+        extensions=(".inp",),
+        software="orca",
+        executable=Path("/opt/orca/orca"),
+        execute=False,
+    )
+)
+print(result.snapshot.status.value)
+```
+
+## 0.2.0a2.dev1 雏形快速使用
+
+安装后查看版本；单文件版本可把 `chem-traversal` 替换为
+`python3 chem-traversal-0.2.0a2.dev1.pyz`：
 
 ```bash
 chem-traversal --version
