@@ -19,9 +19,11 @@ from chem_traversal.version import __version__  # noqa: E402
 
 def _include(path: Path) -> bool:
     return (
-        "__pycache__" not in path.parts
-        and not path.name.endswith((".pyc", ".pyo"))
-        and not any(part.endswith(".egg-info") for part in path.parts)
+        not path.name.endswith((".pyc", ".pyo"))
+        and not any(
+            part.startswith(".") or part == "__pycache__" or part.endswith(".egg-info")
+            for part in path.parts
+        )
     )
 
 

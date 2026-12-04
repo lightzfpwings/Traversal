@@ -132,6 +132,41 @@ class JobPreparerTest(unittest.TestCase):
                 manifest_file=self.root / "manifest.json",
             )
 
+    def test_nested_task_directories_are_rejected_before_copy(self) -> None:
+        (self.inputs / "water.inp").touch()
+        nested = self.inputs / "water"
+        nested.mkdir()
+        (nested / "methane.inp").touch()
+
+        with self.assertRaisesRegex(ValueError, "任务目录不能互相嵌套"):
+            JobPreparer().prepare(JobPreparationConfig(self.inputs, self.jobs))
+
+        self.assertFalse(self.jobs.exists())
+
+    def test_manifest_cannot_occupy_directory_needed_by_a_task(self) -> None:
+        group = self.inputs / "group"
+        group.mkdir()
+        (group / "water.inp").touch()
+
+        with self.assertRaisesRegex(ValueError, "清单路径与任务目录"):
+            JobPreparer().prepare(
+                JobPreparationConfig(self.inputs, self.jobs, manifest_file=Path("group"))
+            )
+
+        self.assertFalse(self.jobs.exists())
+
+    def test_prepared_input_cannot_be_a_link_to_the_source(self) -> None:
+        source = self.inputs / "water.inp"
+        source.touch()
+        target = self.jobs / "water" / "water.inp"
+        target.parent.mkdir(parents=True)
+        target.symlink_to(source)
+
+        with self.assertRaisesRegex(ValueError, "任务输入目标不能是符号链接"):
+            JobPreparer().prepare(JobPreparationConfig(self.inputs, self.jobs))
+
+        self.assertTrue(target.is_symlink())
+
 
 class SequentialBatchRunnerTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -222,6 +257,48 @@ class SequentialBatchRunnerTest(unittest.TestCase):
         self.assertEqual(result.tasks[0].status, BatchTaskStatus.FAILED)
         self.assertEqual(result.tasks[0].return_code, 7)
         self.assertEqual(result.tasks[1].status, BatchTaskStatus.SUCCESS)
+
+    def test_failed_process_with_success_marker_is_blocked_on_resume(self) -> None:
+        runner = SequentialBatchRunner()
+        config = self._config(
+            argument_template=("-c", "import sys; print('BATCH_OK'); sys.exit(7)")
+        )
+        first = runner.run(self.preflight, self.preparation, config)
+        self.assertEqual(first.tasks[0].status, BatchTaskStatus.FAILED)
+
+        second = runner.run(self.preflight, self.preparation, self._config())
+
+        self.assertEqual(
+            [task.status for task in second.tasks],
+            [BatchTaskStatus.BLOCKED_EXISTING_OUTPUT] * 2,
+        )
+
+    def test_output_without_an_execution_record_is_blocked(self) -> None:
+        output = self.preparation.jobs[0].output_file
+        output.write_text("BATCH_OK\n", encoding="utf-8")
+
+        result = SequentialBatchRunner().run(self.preflight, self.preparation, self._config())
+
+        self.assertEqual(result.tasks[0].status, BatchTaskStatus.BLOCKED_EXISTING_OUTPUT)
+        self.assertEqual(output.read_text(encoding="utf-8"), "BATCH_OK\n")
+
+    def test_changed_prepared_input_is_rejected_before_execution(self) -> None:
+        self.preparation.jobs[1].input_file.write_text("changed\n", encoding="utf-8")
+
+        with self.assertRaisesRegex(ValueError, "偏离准备清单"):
+            SequentialBatchRunner().run(self.preflight, self.preparation, self._config())
+
+        self.assertFalse(self.preparation.jobs[0].output_file.exists())
+        self.assertFalse(self._config().summary_file.exists())
+
+    def test_batch_output_cannot_be_redirected_by_a_dangling_link(self) -> None:
+        outside = self.root / "outside.out"
+        self.preparation.jobs[0].output_file.symlink_to(outside)
+
+        with self.assertRaisesRegex(ValueError, "不能是符号链接"):
+            SequentialBatchRunner().run(self.preflight, self.preparation, self._config())
+
+        self.assertFalse(outside.exists())
 
     def test_stop_on_failure_leaves_remaining_tasks_pending(self) -> None:
         config = self._config(

@@ -61,10 +61,12 @@ class Traversal:
         self,
         results: list[PreflightResult],
         log_path: Path,
+        *,
+        protected_paths: tuple[Path, ...] = (),
     ) -> None:
         """Apply the original fail-closed preflight gate."""
 
-        PreflightGate().require_ready(results, log_path)
+        PreflightGate().require_ready(results, log_path, protected_paths=protected_paths)
 
     def run_local(
         self,

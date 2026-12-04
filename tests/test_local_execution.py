@@ -1,6 +1,8 @@
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from chem_traversal.modules import (
     CleanupPolicy,
@@ -10,6 +12,7 @@ from chem_traversal.modules import (
     OutputMarkerValidator,
     PreflightResult,
     PreflightStatus,
+    ValidationContext,
 )
 
 
@@ -146,6 +149,39 @@ class LocalCalculationRunnerTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "输出文件和执行日志"):
             self._request(log_file=self.output_file)
         self.assertFalse(self.output_file.exists())
+
+    def test_log_cannot_alias_input_via_hard_link(self) -> None:
+        os.link(self.input_file, self.log_file)
+
+        with self.assertRaisesRegex(ValueError, "输入文件和执行日志"):
+            self._request()
+
+        self.assertEqual(self.input_file.read_text(encoding="utf-8"), "模拟输入")
+
+    def test_marker_search_preserves_matches_at_chunk_boundaries(self) -> None:
+        validator = OutputMarkerValidator(
+            required_markers=("NORMAL\nTERMINATION",), failure_markers=("STOPPED",)
+        )
+        context = ValidationContext("orca", self.root, self.input_file, self.output_file, 0)
+        prefix = " " * (64 * 1024 - 3)
+        self.output_file.write_text(prefix + "NORMAL\nTERMINATION", encoding="utf-8")
+
+        self.assertTrue(validator.validate(context).success)
+
+        self.output_file.write_text(prefix + "NORMAL\nTERMINATION\nSTOPPED", encoding="utf-8")
+        validation = validator.validate(context)
+        self.assertFalse(validation.success)
+        self.assertIn("STOPPED", validation.message)
+
+    def test_user_interrupt_terminates_the_started_process_group(self) -> None:
+        executable = self._make_program("exit 0")
+        with patch("chem_traversal.modules.step03_local_execution.subprocess.Popen") as popen:
+            process = popen.return_value
+            process.wait.side_effect = KeyboardInterrupt
+            with patch.object(self.runner, "_terminate_process_group") as terminate:
+                with self.assertRaises(KeyboardInterrupt):
+                    self.runner.run(self._preflight(executable), self._request())
+                terminate.assert_called_once_with(process)
 
 
 if __name__ == "__main__":

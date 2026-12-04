@@ -10,10 +10,12 @@ import subprocess
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
+from math import isfinite
 from pathlib import Path
 from time import monotonic
 from typing import Optional, Protocol
 
+from ._paths import same_file
 from .step02_environment_preflight import PreflightResult
 
 
@@ -87,18 +89,29 @@ class OutputMarkerValidator:
         if not context.output_file.is_file():
             return ValidationResult(False, f"输出文件不存在：{context.output_file}")
 
+        remaining = set(self.required_markers + self.failure_markers)
+        # 保留分块末尾，使跨越分块边界的标志也能匹配。
+        overlap = max(map(len, remaining), default=1) - 1
+        tail = ""
         try:
-            output = context.output_file.read_text(encoding="utf-8", errors="replace")
+            with context.output_file.open(encoding="utf-8", errors="replace") as output:
+                while remaining:
+                    chunk = output.read(64 * 1024)
+                    window = tail + chunk
+                    remaining = {marker for marker in remaining if marker not in window}
+                    if not chunk:
+                        break
+                    tail = window[-overlap:] if overlap > 0 else ""
         except OSError as error:
             return ValidationResult(False, f"无法读取输出文件：{error}")
 
-        found_failures = [marker for marker in self.failure_markers if marker in output]
+        found_failures = [marker for marker in self.failure_markers if marker not in remaining]
         if found_failures:
             return ValidationResult(
                 False, f"输出中发现失败标志：{', '.join(found_failures)}"
             )
 
-        missing = [marker for marker in self.required_markers if marker not in output]
+        missing = [marker for marker in self.required_markers if marker in remaining]
         if missing:
             return ValidationResult(False, f"输出中缺少成功标志：{', '.join(missing)}")
 
@@ -147,15 +160,22 @@ class ExecutionRequest:
             ),
         )
 
-        if self.timeout_seconds is not None and self.timeout_seconds <= 0:
-            raise ValueError("运行超时时间必须大于 0")
-        if not self.quarantine_directory_name.strip():
-            raise ValueError("隔离目录名称不能为空")
+        if self.timeout_seconds is not None and (
+            not isfinite(self.timeout_seconds) or self.timeout_seconds <= 0
+        ):
+            raise ValueError("运行超时时间必须为大于 0 的有限值")
+        quarantine_name = self.quarantine_directory_name
+        if (
+            not quarantine_name.strip()
+            or quarantine_name == ".."
+            or Path(quarantine_name).name != quarantine_name
+        ):
+            raise ValueError("隔离目录必须是工作目录内的单个目录名")
         if any("\x00" in argument for argument in self.arguments):
             raise ValueError("命令参数不能包含空字符")
-        if self.log_file == self.input_file:
+        if same_file(self.log_file, self.input_file):
             raise ValueError("输入文件和执行日志不能是同一个文件")
-        if self.log_file == self.output_file:
+        if same_file(self.log_file, self.output_file):
             raise ValueError("输出文件和执行日志不能是同一个文件")
 
     @staticmethod
@@ -204,6 +224,12 @@ class LocalCalculationRunner:
         command = (
             (str(executable), *request.arguments) if executable is not None else tuple()
         )
+        if executable is not None and any(
+            same_file(executable, path) for path in (request.output_file, request.log_file)
+        ):
+            raise ValueError("输出或执行日志不能覆盖可执行程序")
+        if request.log_file.exists() and not request.log_file.is_file():
+            raise ValueError(f"执行日志目标不是普通文件：{request.log_file}")
 
         # 即使链接模块遗漏门禁，执行器也不会运行未通过预检的软件。
         if not preflight.ready or executable is None:
@@ -231,14 +257,14 @@ class LocalCalculationRunner:
 
         # 只记录直接子项。失败时仅处理本次运行新创建的顶层文件或目录。
         entries_before = set(request.work_directory.iterdir())
-        request.output_file.parent.mkdir(parents=True, exist_ok=True)
-
         return_code: Optional[int] = None
         status = ExecutionStatus.SUCCESS
         message = "计算正常完成"
 
         try:
-            with request.output_file.open("w", encoding="utf-8") as output_handle:
+            request.output_file.parent.mkdir(parents=True, exist_ok=True)
+            mode = "w" if request.overwrite_output else "x"
+            with request.output_file.open(mode, encoding="utf-8") as output_handle:
                 process = subprocess.Popen(
                     list(command),
                     cwd=request.work_directory,
@@ -255,6 +281,19 @@ class LocalCalculationRunner:
                     return_code = process.returncode
                     status = ExecutionStatus.TIMEOUT
                     message = f"计算超过超时限制：{request.timeout_seconds} 秒"
+                except KeyboardInterrupt:
+                    self._terminate_process_group(process)
+                    raise
+        except FileExistsError as error:
+            return self._finish_without_process(
+                preflight,
+                request,
+                ExecutionStatus.INVALID_REQUEST,
+                command,
+                f"输出路径已被占用：{error}",
+                started_at,
+                start_clock,
+            )
         except OSError as error:
             status = ExecutionStatus.START_FAILED
             message = f"无法启动或写入计算任务：{error}"
@@ -273,11 +312,9 @@ class LocalCalculationRunner:
                     return_code=return_code or 0,
                 )
             )
+            message = validation.message
             if not validation.success:
                 status = ExecutionStatus.VALIDATION_FAILED
-                message = validation.message
-            else:
-                message = validation.message
 
         affected_files: tuple[Path, ...] = ()
         if status is not ExecutionStatus.SUCCESS:
@@ -305,10 +342,17 @@ class LocalCalculationRunner:
             return f"工作目录不存在：{request.work_directory}"
         if not request.input_file.is_file():
             return f"原始输入文件不存在：{request.input_file}"
-        if request.output_file == request.input_file:
+        if same_file(request.output_file, request.input_file):
             return "输入文件和输出文件不能是同一个文件"
-        if request.output_file.exists() and not request.overwrite_output:
-            return f"输出文件已经存在，且未允许覆盖：{request.output_file}"
+        if request.output_file.exists():
+            if not request.output_file.is_file():
+                return f"输出目标不是普通文件：{request.output_file}"
+            if not request.overwrite_output:
+                return f"输出文件已经存在，且未允许覆盖：{request.output_file}"
+        if request.cleanup_policy is CleanupPolicy.QUARANTINE:
+            quarantine = request.work_directory / request.quarantine_directory_name
+            if quarantine.is_symlink() or (quarantine.exists() and not quarantine.is_dir()):
+                return f"隔离目标不是工作目录内的普通目录：{quarantine}"
         return None
 
     def _finish_without_process(
@@ -368,6 +412,8 @@ class LocalCalculationRunner:
         candidates = [
             path for path in candidates if not self._is_protected(path, protected)
         ]
+        if not candidates:
+            return ()
 
         affected: list[Path] = []
         if request.cleanup_policy is CleanupPolicy.DELETE:
@@ -380,6 +426,8 @@ class LocalCalculationRunner:
             return tuple(affected)
 
         quarantine = request.work_directory / request.quarantine_directory_name
+        if quarantine.is_symlink():
+            return ()
         quarantine.mkdir(parents=True, exist_ok=True)
         for path in candidates:
             destination = self._unique_destination(quarantine / path.name)
@@ -406,12 +454,12 @@ class LocalCalculationRunner:
     def _unique_destination(destination: Path) -> Path:
         """隔离目录存在同名文件时添加序号，避免覆盖诊断现场。"""
 
-        if not destination.exists():
+        if not (destination.exists() or destination.is_symlink()):
             return destination
         counter = 1
         while True:
             candidate = destination.with_name(f"{destination.name}.{counter}")
-            if not candidate.exists():
+            if not (candidate.exists() or candidate.is_symlink()):
                 return candidate
             counter += 1
 

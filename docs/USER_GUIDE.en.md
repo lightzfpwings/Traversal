@@ -1,16 +1,17 @@
-# Traversal 0.1.2 Initial Compatible Batch Edition User Guide
+# Traversal 0.1.3 Initial Maintenance Edition User Guide
 
-English | [简体中文](USER_GUIDE.zh-CN.md)
+English | [简体中文](https://github.com/lightzfpwings/Traversal/blob/v0.1.3/docs/USER_GUIDE.zh-CN.md)
 
-Applies to: `0.1.2`
+Applies to: `0.1.3`
 
 Maintenance line: minimally packaged from the initial `v0.1.0` release
 
 Edition identifier: `initial-packaged`
 
-Traversal is a set of Python modules for computational-chemistry tasks. Version `0.1.2` preserves
-the seven initial modules and the `0.1.1` CLI while adding safe job-directory preparation, local
-sequential batches, atomic JSON state summaries, and an ORCA 6.1.1 preflight fix.
+Traversal is a set of Python modules for computational-chemistry tasks. Version `0.1.3` retains
+the `0.1.2` local sequential batch workflow and the seven initial modules. It tightens checks for
+task paths, reuse of existing results, and ORCA 6.1.1 version probing.
+For a first deployment, start with the [quickstart](https://github.com/lightzfpwings/Traversal/blob/v0.1.3/docs/TUTORIAL.en.md).
 
 ## 1. Release scope and capability boundaries
 
@@ -71,38 +72,38 @@ still needs Python 3.9 or later. No distribution format includes external scient
 Use a separate virtual environment for each Traversal release:
 
 ```bash
-mkdir -p traversal-0.1.2
-cd traversal-0.1.2
+mkdir -p traversal-0.1.3
+cd traversal-0.1.3
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install \
-  https://github.com/lightzfpwings/Traversal/releases/download/v0.1.2/chem_traversal-0.1.2-py3-none-any.whl
+  https://github.com/lightzfpwings/Traversal/releases/download/v0.1.3/chem_traversal-0.1.3-py3-none-any.whl
 chem-traversal --version
 ```
 
 Expected output:
 
 ```text
-chem-traversal 0.1.2 (initial-packaged)
+chem-traversal 0.1.3 (initial-packaged)
 ```
 
 ### 4.2 Windows PowerShell
 
 ```powershell
-mkdir traversal-0.1.2
-cd traversal-0.1.2
+mkdir traversal-0.1.3
+cd traversal-0.1.3
 py -3.9 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
-python -m pip install https://github.com/lightzfpwings/Traversal/releases/download/v0.1.2/chem_traversal-0.1.2-py3-none-any.whl
+python -m pip install https://github.com/lightzfpwings/Traversal/releases/download/v0.1.3/chem_traversal-0.1.3-py3-none-any.whl
 chem-traversal --version
 ```
 
 If PowerShell blocks activation scripts, invoke the environment directly:
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install .\chem_traversal-0.1.2-py3-none-any.whl
+.\.venv\Scripts\python.exe -m pip install .\chem_traversal-0.1.3-py3-none-any.whl
 .\.venv\Scripts\chem-traversal.exe --version
 ```
 
@@ -112,33 +113,33 @@ Download the packaged program:
 
 ```bash
 curl -LO \
-  https://github.com/lightzfpwings/Traversal/releases/download/v0.1.2/chem-traversal-0.1.2.pyz
-python3 chem-traversal-0.1.2.pyz --version
+  https://github.com/lightzfpwings/Traversal/releases/download/v0.1.3/chem-traversal-0.1.3.pyz
+python3 chem-traversal-0.1.3.pyz --version
 ```
 
 On Linux or macOS it can also run directly:
 
 ```bash
-chmod +x chem-traversal-0.1.2.pyz
-./chem-traversal-0.1.2.pyz --help
+chmod +x chem-traversal-0.1.3.pyz
+./chem-traversal-0.1.3.pyz --help
 ```
 
 On Windows:
 
 ```powershell
-py -3.9 .\chem-traversal-0.1.2.pyz --help
+py -3.9 .\chem-traversal-0.1.3.pyz --help
 ```
 
 Every `chem-traversal` example below can be replaced with:
 
 ```bash
-python3 chem-traversal-0.1.2.pyz
+python3 chem-traversal-0.1.3.pyz
 ```
 
 For example:
 
 ```bash
-python3 chem-traversal-0.1.2.pyz discover /data/project --extension .inp
+python3 chem-traversal-0.1.3.pyz discover /data/project --extension .inp
 ```
 
 ## 6. Source, editable, and offline installation
@@ -147,10 +148,10 @@ python3 chem-traversal-0.1.2.pyz discover /data/project --extension .inp
 
 ```bash
 curl -L \
-  https://github.com/lightzfpwings/Traversal/archive/refs/tags/v0.1.2.tar.gz \
-  -o Traversal-v0.1.2-source.tar.gz
-tar -xzf Traversal-v0.1.2-source.tar.gz
-cd Traversal-0.1.2
+  https://github.com/lightzfpwings/Traversal/archive/refs/tags/v0.1.3.tar.gz \
+  -o Traversal-v0.1.3-source.tar.gz
+tar -xzf Traversal-v0.1.3-source.tar.gz
+cd Traversal-0.1.3
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip setuptools wheel
@@ -163,7 +164,7 @@ chem-traversal --version
 ```bash
 git clone https://github.com/lightzfpwings/Traversal.git
 cd Traversal
-git switch --detach v0.1.2
+git switch --detach v0.1.3
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip setuptools wheel
@@ -188,7 +189,7 @@ Release page, and copy the file to the server. Install the wheel offline:
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --no-index --no-deps \
-  ./chem_traversal-0.1.2-py3-none-any.whl
+  ./chem_traversal-0.1.3-py3-none-any.whl
 chem-traversal --version
 ```
 
@@ -220,8 +221,8 @@ chem-traversal discover /data/project \
   --json
 ```
 
-Results are stably sorted by relative path. Discovery is recursive and excludes hidden paths by
-default. Options:
+Results are sorted by relative path. Discovery skips symbolic links. By default, it scans
+recursively and excludes hidden paths.
 
 - `--no-recursive`: scan only the root;
 - `--leaf-only`: accept inputs only in directories with no child directory;
@@ -247,11 +248,10 @@ chem-traversal check orca \
 Supported identifiers: `orca`, `gaussian16`, `cp2k`, `vasp`, and `multiwfn`.
 
 By default, preflight checks only path and execution permission. CP2K uses a normally terminating
-version command. ORCA 6.1.1 prints a `Program Version 6.1.1` banner, treats `--version` as an input
-filename, and returns code 2. Version `0.1.2` accepts only a matching ORCA banner with the known
-probe return code 0 or 2, so this case is no longer incorrectly reported as
-`version_check_failed`. Gaussian, VASP, and Multiwfn do not guess version arguments that might
-start a calculation.
+version command. Traversal probes ORCA from an empty temporary directory. ORCA 6.1.1 prints a
+`Program Version 6.1.1` banner and treats `--version` as an input filename. Traversal accepts its
+exit code 2 only when the banner and `Cannot open input file: --version` both appear. For Gaussian,
+VASP, and Multiwfn, use the path and permission check.
 
 A version probe confirms identity and version, not calculation readiness. Before a batch, a small
 real input must still produce `ORCA TERMINATED NORMALLY`. Failed preflight returns `1` and writes
@@ -290,19 +290,22 @@ Rules:
 - `.inp` is discovered recursively by default; repeat `--extension` or use `--no-recursive`;
 - source files remain in place and copied metadata is retained;
 - nested relative paths are preserved to prevent same-name inputs from colliding;
+- task directories must be independent. Rename or reorganize inputs such as `water.inp` and
+  `water/variant.inp` that would produce nested task directories;
 - SHA-256 is recorded for every input; an identical prepared input is safely reused;
 - if the source changed while an old jobs copy exists, the command refuses to overwrite it;
 - the input and jobs roots must be separate and non-nested;
 - the default manifest is `jobs/batch-manifest.json`; `--manifest` must still remain inside the jobs
   root and outside every task directory.
 
-This command never starts ORCA and is suitable for reviewing count, paths, and hashes before a
-real batch.
+Use this command to review the count, paths, and hashes before a batch. Prepare any companion
+files required by `xyzfile`, external wavefunction references, or other relative paths in the
+corresponding job directory. `prepare-jobs` copies only inputs with the selected extensions.
 
 ### 8.3 Sequential batch calculation
 
-The following command performs the same safe preparation, applies preflight once, and then runs
-ORCA jobs sequentially in manifest order:
+The following command performs one preflight, prepares inputs using the `prepare-jobs` rules,
+and runs ORCA jobs sequentially in manifest order.
 
 ```bash
 chem-traversal run-batch orca /home/zfp_quantum/zfp/files \
@@ -333,8 +336,9 @@ Use `--success-marker`, `--failure-marker`, `--timeout`, and `--cleanup` to adju
 
 Resume and failure rules:
 
-- an existing output that passes the current markers becomes `skipped_success`;
-- an existing output that fails validation becomes `blocked_existing_output` and is not overwritten;
+- a task becomes `skipped_success` when its output passes the current markers and its execution log
+  records a successful exit from the same program;
+- an incomplete or unvalidated output/log pair is preserved as `blocked_existing_output`;
 - explicit `--rerun-failed` moves the old job artifacts except its input to
   `.previous/<timestamp>/` before rerunning;
 - `--stop-on-failure` stops on a failed or blocked task and leaves remaining tasks `pending`;
@@ -544,7 +548,7 @@ Build the `.pyz`:
 
 ```bash
 python3 scripts/build_standalone.py
-python3 dist/chem-traversal-0.1.2.pyz --version
+python3 dist/chem-traversal-0.1.3.pyz --version
 ```
 
 Release validation should include:
@@ -558,27 +562,27 @@ Release validation should include:
 
 ## 14. In-place upgrade, rollback, uninstall, and troubleshooting
 
-### 14.1 Upgrade an installed 0.1.1 wheel in place
+### 14.1 Upgrade an installed 0.1.1 or 0.1.2 wheel in place
 
 Do not uninstall first. Wait for current Traversal commands to finish, activate the existing
 environment, and let pip replace the installed package in place:
 
 ```bash
-source /home/zfp_quantum/miniconda3/bin/activate traversal
+conda activate traversal
 python -m pip install --upgrade \
-  https://github.com/lightzfpwings/Traversal/releases/download/v0.1.2/chem_traversal-0.1.2-py3-none-any.whl
+  https://github.com/lightzfpwings/Traversal/releases/download/v0.1.3/chem_traversal-0.1.3-py3-none-any.whl
 chem-traversal --version
 python -m pip show chem-traversal
 ```
 
-The expected version is `0.1.2`. This replaces only Python package files; it does not modify
+The expected version is `0.1.3`. This replaces only Python package files; it does not modify
 `/home/zfp_quantum/zfp/files`, jobs, calculation outputs, ORCA, or Multiwfn.
 
 On an offline server, copy the new wheel to the server and run:
 
 ```bash
 python -m pip install --upgrade --no-index --no-deps \
-  ./chem_traversal-0.1.2-py3-none-any.whl
+  ./chem_traversal-0.1.3-py3-none-any.whl
 ```
 
 ### 14.2 Upgrade an editable source install
@@ -590,7 +594,7 @@ install in the same environment:
 cd /path/to/Traversal
 git status --short
 git fetch --tags
-git switch --detach v0.1.2
+git switch --detach v0.1.3
 python -m pip install --upgrade -e .
 chem-traversal --version
 ```
@@ -601,25 +605,25 @@ A `.pyz` is not a pip installation. Keep the new file beside the old one, valida
 run scripts to the new file:
 
 ```bash
-python3 chem-traversal-0.1.2.pyz --version
-python3 chem-traversal-0.1.2.pyz prepare-jobs --help
+python3 chem-traversal-0.1.3.pyz --version
+python3 chem-traversal-0.1.3.pyz prepare-jobs --help
 ```
 
-Keep `chem-traversal-0.1.1.pyz` temporarily as a rollback executable.
+Keep `chem-traversal-0.1.2.pyz` temporarily as a rollback executable.
 
 ### 14.4 Roll back without uninstalling
 
-To return to `0.1.1`, install its wheel directly into the same environment:
+To return to `0.1.2`, install its wheel directly into the same environment:
 
 ```bash
 python -m pip install \
-  https://github.com/lightzfpwings/Traversal/releases/download/v0.1.1/chem_traversal-0.1.1-py3-none-any.whl
+  https://github.com/lightzfpwings/Traversal/releases/download/v0.1.2/chem_traversal-0.1.2-py3-none-any.whl
 chem-traversal --version
 ```
 
-Program rollback does not reverse jobs or calculation results already created. Version `0.1.1`
-does not understand the new batch commands or summaries, but the existing `discover`,
-`check-environment`, `run-local`, and `run-multiwfn` commands remain compatible.
+Program rollback does not reverse jobs or calculation results already created. Version `0.1.2`
+still supports sequential batches, but does not require a successful execution-log record when
+resuming. Review existing results before resuming in a previously used jobs directory.
 
 ### 14.5 Uninstall
 
@@ -638,15 +642,15 @@ Common problems:
 - `ModuleNotFoundError`: activate the environment or set `PYTHONPATH=src` at the source root;
 - missing `chem-traversal`: confirm the wheel is installed in the active environment and run
   `which chem-traversal`;
-- `.pyz` is not directly executable: run `python3 chem-traversal-0.1.2.pyz`;
+- `.pyz` is not directly executable: run `python3 chem-traversal-0.1.3.pyz`;
 - `No matching distribution`: confirm Python is at least 3.9 and install the Release wheel directly;
 - `not_found`: check the executable path, filename case, and execution permission;
-- ORCA `version_check_failed` with `Cannot open input file: --version`: confirm that
-  `chem-traversal 0.1.2` is running; the old release misclassified this case;
+- ORCA `version_check_failed`: check `chem-traversal --version` and read the preflight log.
+  Only the known ORCA `--version` exit-code and output combination is treated as valid;
 - `prepare-jobs` reports a refused overwrite: source and prepared SHA-256 values differ; create a
   new jobs batch or review the old results before making a manual decision;
-- `blocked_existing_output`: review the existing failed/partial output, then explicitly use
-  `--rerun-failed` to archive it and rerun;
+- for `blocked_existing_output`, review the output and execution log. Use `--rerun-failed` to archive
+  the previous attempt and rerun after reviewing it;
 - `validation_failed`: inspect output and validation markers, not only process exit code;
 - Multiwfn failure: check wavefunction format, command file, expected artifacts, and work directory;
 - unexpected VMD behavior: inspect and back up `.vmdrc`, preferably in an isolated user environment.

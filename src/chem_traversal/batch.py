@@ -11,23 +11,24 @@ import json
 import os
 import shutil
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import Enum
+from math import isfinite
 from pathlib import Path
-from typing import Optional
+from typing import Iterable, Optional
 
 from .modules import (
     CleanupPolicy,
     DiscoveryConfig,
     ExecutionRequest,
-    ExecutionStatus,
     FileDiscovery,
     LocalCalculationRunner,
     OutputMarkerValidator,
     PreflightResult,
     ValidationContext,
 )
+from .modules._paths import same_file
 
 
 class JobPreparationStatus(str, Enum):
@@ -50,14 +51,10 @@ class JobPreparationConfig:
     def __post_init__(self) -> None:
         input_root = Path(self.input_root).expanduser().resolve(strict=False)
         jobs_root = Path(self.jobs_root).expanduser().resolve(strict=False)
-        manifest_file = self.manifest_file
-        if manifest_file is None:
-            manifest_file = jobs_root / "batch-manifest.json"
-        else:
-            manifest_file = Path(manifest_file).expanduser()
-            if not manifest_file.is_absolute():
-                manifest_file = jobs_root / manifest_file
-            manifest_file = manifest_file.resolve(strict=False)
+        manifest_file = Path(self.manifest_file or "batch-manifest.json").expanduser()
+        if not manifest_file.is_absolute():
+            manifest_file = jobs_root / manifest_file
+        manifest_file = _resolve_state_file(manifest_file, "任务清单")
 
         object.__setattr__(self, "input_root", input_root)
         object.__setattr__(self, "jobs_root", jobs_root)
@@ -120,79 +117,37 @@ class JobPreparer:
                 f"输入目录中没有发现匹配文件：{config.input_root} ({extensions})"
             )
 
-        planned: list[tuple[str, Path, Path, Path, str, bool]] = []
-        task_directories: set[Path] = set()
+        jobs: list[PreparedJob] = []
         for item in discovered:
             relative_without_suffix = item.relative_path.with_suffix("")
-            task_id = relative_without_suffix.as_posix()
-            work_directory = (config.jobs_root / relative_without_suffix).resolve(
-                strict=False
-            )
-            if config.jobs_root not in work_directory.parents:
+            work_directory = config.jobs_root / relative_without_suffix
+            resolved_directory = work_directory.resolve(strict=False)
+            if config.jobs_root not in resolved_directory.parents:
                 raise ValueError(
                     "任务目录通过符号链接越过 jobs 根目录，拒绝写入："
-                    f"{work_directory}"
+                    f"{resolved_directory}"
                 )
+            if work_directory != resolved_directory:
+                raise ValueError(f"任务目录不能经过符号链接：{work_directory}")
+
             input_file = work_directory / item.filename
-            source_sha256 = self._sha256(item.path)
+            output_file = work_directory / f"{item.prefix}.out"
+            if input_file.name.casefold() == output_file.name.casefold():
+                raise ValueError(f"任务输入与默认输出同名：{input_file}")
 
-            if work_directory in task_directories:
-                raise ValueError(
-                    "多个输入文件映射到同一任务目录："
-                    f"{work_directory}；请使用不同文件名或只指定一种扩展名"
-                )
-            task_directories.add(work_directory)
-
+            source_sha256 = _sha256(item.path)
             reused = self._validate_existing_target(
                 item.path, source_sha256, work_directory, input_file
             )
-            planned.append(
-                (
-                    task_id,
-                    item.path,
-                    work_directory,
-                    input_file,
-                    source_sha256,
-                    reused,
-                )
-            )
-
-        for _, _, work_directory, input_file, _, _ in planned:
-            if (
-                config.manifest_file == input_file
-                or config.manifest_file == work_directory
-                or work_directory in config.manifest_file.parents
-            ):
-                raise ValueError(
-                    "任务清单路径与任务目录或输入文件冲突："
-                    f"{config.manifest_file}"
-                )
-
-        config.jobs_root.mkdir(parents=True, exist_ok=True)
-        jobs: list[PreparedJob] = []
-        for (
-            task_id,
-            source_file,
-            work_directory,
-            input_file,
-            source_sha256,
-            reused,
-        ) in planned:
-            if not reused:
-                work_directory.mkdir(parents=True, exist_ok=True)
-                self._atomic_copy(source_file, input_file)
-
             jobs.append(
                 PreparedJob(
-                    task_id=task_id,
-                    source_file=source_file,
+                    task_id=relative_without_suffix.as_posix(),
+                    source_file=item.path,
                     source_sha256=source_sha256,
                     work_directory=work_directory,
                     input_file=input_file,
-                    output_file=work_directory / f"{input_file.stem}.out",
-                    execution_log=(
-                        work_directory / f"{input_file.stem}.execution.log"
-                    ),
+                    output_file=output_file,
+                    execution_log=work_directory / f"{item.prefix}.execution.log",
                     preparation_status=(
                         JobPreparationStatus.REUSED
                         if reused
@@ -200,6 +155,14 @@ class JobPreparer:
                     ),
                 )
             )
+
+        task_directories = _validate_task_directories(jobs)
+        _require_separate_state_file(config.manifest_file, task_directories, "任务清单")
+        config.jobs_root.mkdir(parents=True, exist_ok=True)
+        for job in jobs:
+            if job.preparation_status is JobPreparationStatus.COPIED:
+                job.work_directory.mkdir(parents=True, exist_ok=True)
+                self._atomic_copy(job)
 
         result = JobPreparationResult(
             input_root=config.input_root,
@@ -221,17 +184,21 @@ class JobPreparer:
         if config.jobs_root in config.input_root.parents:
             raise ValueError("输入根目录不能位于 jobs 根目录内部")
 
+    @staticmethod
     def _validate_existing_target(
-        self,
         source_file: Path,
         source_sha256: str,
         work_directory: Path,
         input_file: Path,
     ) -> bool:
+        if input_file.is_symlink():
+            raise ValueError(f"任务输入目标不能是符号链接：{input_file}")
         if input_file.exists():
             if not input_file.is_file():
                 raise ValueError(f"任务输入目标存在但不是普通文件：{input_file}")
-            if self._sha256(input_file) != source_sha256:
+            if same_file(input_file, source_file):
+                raise ValueError(f"任务输入目标必须独立于源文件：{input_file}")
+            if _sha256(input_file) != source_sha256:
                 raise ValueError(
                     "任务输入与源文件内容不同，拒绝覆盖："
                     f"{source_file} -> {input_file}"
@@ -248,15 +215,8 @@ class JobPreparer:
         return False
 
     @staticmethod
-    def _sha256(path: Path) -> str:
-        digest = hashlib.sha256()
-        with path.open("rb") as handle:
-            for block in iter(lambda: handle.read(1024 * 1024), b""):
-                digest.update(block)
-        return digest.hexdigest()
-
-    @staticmethod
-    def _atomic_copy(source: Path, destination: Path) -> None:
+    def _atomic_copy(job: PreparedJob) -> None:
+        destination = job.input_file
         temporary_path: Optional[Path] = None
         try:
             with tempfile.NamedTemporaryFile(
@@ -266,8 +226,11 @@ class JobPreparer:
                 delete=False,
             ) as temporary:
                 temporary_path = Path(temporary.name)
-            shutil.copy2(source, temporary_path)
-            os.replace(temporary_path, destination)
+            shutil.copy2(job.source_file, temporary_path)
+            if _sha256(temporary_path) != job.source_sha256:
+                raise ValueError(f"复制期间源输入发生改变：{job.source_file}")
+            # 同目录发布完整副本。若目标已创建，link 会报错并保留现有文件。
+            os.link(temporary_path, destination)
         finally:
             if temporary_path is not None:
                 temporary_path.unlink(missing_ok=True)
@@ -324,14 +287,33 @@ class BatchExecutionConfig:
     stop_on_failure: bool = False
 
     def __post_init__(self) -> None:
-        summary_file = Path(self.summary_file).expanduser().resolve(strict=False)
+        summary_file = _resolve_state_file(Path(self.summary_file).expanduser(), "批次摘要")
         object.__setattr__(self, "summary_file", summary_file)
         if not self.argument_template:
             raise ValueError("批次执行参数模板不能为空")
-        if not self.required_markers:
-            raise ValueError("批次执行至少需要一个成功标志")
-        if self.timeout_seconds is not None and self.timeout_seconds <= 0:
-            raise ValueError("运行超时时间必须大于 0")
+        if not self.required_markers or any(
+            not marker.strip() for marker in self.required_markers
+        ):
+            raise ValueError("批次执行至少需要一个成功标志，且标志不能为空")
+        if any(not marker.strip() for marker in self.failure_markers):
+            raise ValueError("失败标志不能为空")
+        if self.timeout_seconds is not None and (
+            not isfinite(self.timeout_seconds) or self.timeout_seconds <= 0
+        ):
+            raise ValueError("运行超时时间必须为大于 0 的有限值")
+
+    def validate_summary_location(self, jobs_root: Path, manifest_file: Path) -> None:
+        """Check static summary constraints before preparing directories."""
+
+        if jobs_root not in self.summary_file.parents:
+            raise ValueError("批次摘要必须位于 jobs 根目录内部")
+        if same_file(self.summary_file, manifest_file):
+            raise ValueError("批次摘要不能与任务清单使用同一路径")
+        if (
+            self.summary_file in manifest_file.parents
+            or manifest_file in self.summary_file.parents
+        ):
+            raise ValueError("批次摘要与任务清单不能互为父路径")
 
 
 @dataclass(frozen=True)
@@ -368,32 +350,27 @@ class BatchExecutionResult:
 class SequentialBatchRunner:
     """Run prepared jobs one at a time and persist state after every task."""
 
-    _TEMPLATE_FIELDS = {
-        "input_name",
-        "input_path",
-        "task_id",
-        "work_directory",
-    }
-
     def run(
         self,
         preflight: PreflightResult,
         preparation: JobPreparationResult,
         config: BatchExecutionConfig,
     ) -> BatchExecutionResult:
-        if not preflight.ready:
+        if not preflight.ready or preflight.executable is None:
             raise ValueError(f"批次执行被环境预检拒绝：{preflight.message}")
         if preflight.software != config.software:
             raise ValueError(
                 f"预检软件 {preflight.software} 与批次软件 {config.software} 不一致"
             )
-        self._validate_summary_path(preparation, config)
-
-        # Resolve every template before starting the first scientific process.
-        commands = {
-            job.task_id: self._render_arguments(config.argument_template, job)
+        if not preparation.jobs:
+            raise ValueError("批次必须包含至少一个任务")
+        config.validate_summary_location(preparation.jobs_root, preparation.manifest_file)
+        task_directories = _validate_task_directories(preparation.jobs)
+        _require_separate_state_file(config.summary_file, task_directories, "批次摘要")
+        requests = [
+            self._build_request(job, preparation.jobs_root, config)
             for job in preparation.jobs
-        }
+        ]
         started_at = datetime.now().astimezone()
         results: list[BatchTaskResult] = [
             self._pending_result(job) for job in preparation.jobs
@@ -405,98 +382,81 @@ class SequentialBatchRunner:
             required_markers=config.required_markers,
             failure_markers=config.failure_markers,
         )
-        for index, job in enumerate(preparation.jobs):
-            existing = self._classify_existing_output(job, validator)
+        for index, (job, request) in enumerate(zip(preparation.jobs, requests)):
+            existing = self._classify_existing_output(job, config.software, validator)
             if existing is BatchTaskStatus.SKIPPED_SUCCESS:
-                results[index] = self._result_for_existing(
-                    job,
-                    existing,
-                    "已有输出通过成功/失败标志检查，安全跳过",
+                result = replace(
+                    results[index],
+                    status=existing,
+                    message="已有输出和执行日志验证通过，安全跳过",
                 )
-                self._write_summary(config, preparation, started_at, results)
-                continue
-            if existing is BatchTaskStatus.BLOCKED_EXISTING_OUTPUT:
-                if not config.rerun_failed:
-                    results[index] = self._result_for_existing(
-                        job,
-                        existing,
-                        "已有输出未通过验证；使用 --rerun-failed 归档现场后重跑",
-                    )
-                    self._write_summary(config, preparation, started_at, results)
-                    if config.stop_on_failure:
-                        break
-                    continue
-                self._archive_previous_artifacts(job)
-
-            execution = runner.run(
-                preflight,
-                ExecutionRequest(
-                    arguments=commands[job.task_id],
-                    work_directory=job.work_directory,
-                    input_file=job.input_file,
-                    output_file=job.output_file,
-                    log_file=job.execution_log,
-                    timeout_seconds=config.timeout_seconds,
-                    cleanup_policy=config.cleanup_policy,
-                ),
-                validator,
-            )
-            results[index] = BatchTaskResult(
-                task_id=job.task_id,
-                status=(
-                    BatchTaskStatus.SUCCESS
-                    if execution.status is ExecutionStatus.SUCCESS
-                    else BatchTaskStatus.FAILED
-                ),
-                message=execution.message,
-                work_directory=job.work_directory,
-                input_file=job.input_file,
-                output_file=job.output_file,
-                execution_log=job.execution_log,
-                return_code=execution.return_code,
-                duration_seconds=execution.duration_seconds,
-            )
+            elif (
+                existing is BatchTaskStatus.BLOCKED_EXISTING_OUTPUT
+                and not config.rerun_failed
+            ):
+                result = replace(
+                    results[index],
+                    status=existing,
+                    message="已有输出或执行日志未通过验证。可使用 --rerun-failed 归档后重跑",
+                )
+            else:
+                if existing is BatchTaskStatus.BLOCKED_EXISTING_OUTPUT:
+                    self._archive_previous_artifacts(job)
+                execution = runner.run(preflight, request, validator)
+                result = replace(
+                    results[index],
+                    status=(
+                        BatchTaskStatus.SUCCESS
+                        if execution.successful
+                        else BatchTaskStatus.FAILED
+                    ),
+                    message=execution.message,
+                    return_code=execution.return_code,
+                    duration_seconds=execution.duration_seconds,
+                )
+            results[index] = result
             self._write_summary(config, preparation, started_at, results)
-            if (
-                results[index].status is BatchTaskStatus.FAILED
-                and config.stop_on_failure
+            if config.stop_on_failure and result.status in (
+                BatchTaskStatus.FAILED,
+                BatchTaskStatus.BLOCKED_EXISTING_OUTPUT,
             ):
                 break
 
-        final = BatchExecutionResult(
+        return BatchExecutionResult(
             software=config.software,
             summary_file=config.summary_file,
             tasks=tuple(results),
         )
-        self._write_summary(config, preparation, started_at, results)
-        return final
-
-    @staticmethod
-    def _validate_summary_path(
-        preparation: JobPreparationResult, config: BatchExecutionConfig
-    ) -> None:
-        summary = config.summary_file
-        if preparation.jobs_root not in summary.parents:
-            raise ValueError("批次摘要必须位于 jobs 根目录内部")
-        if summary == preparation.manifest_file:
-            raise ValueError("批次摘要不能与任务清单使用同一路径")
-        for job in preparation.jobs:
-            if (
-                summary in (
-                    job.input_file,
-                    job.output_file,
-                    job.execution_log,
-                )
-                or summary == job.work_directory
-                or job.work_directory in summary.parents
-            ):
-                raise ValueError(
-                    f"批次摘要路径与任务目录或产物冲突：{summary}"
-                )
 
     @classmethod
+    def _build_request(
+        cls, job: PreparedJob, jobs_root: Path, config: BatchExecutionConfig
+    ) -> ExecutionRequest:
+        directory = job.work_directory
+        if jobs_root not in directory.parents or directory.resolve() != directory:
+            raise ValueError(f"任务目录不在 jobs 根目录内或经过符号链接：{directory}")
+        for path in (job.input_file, job.output_file, job.execution_log):
+            if path.parent != directory or path.is_symlink():
+                raise ValueError(f"任务文件必须直接位于任务目录内且不能是符号链接：{path}")
+            if path.exists() and not path.is_file():
+                raise ValueError(f"任务文件路径已被非普通文件占用：{path}")
+        if same_file(job.input_file, job.output_file):
+            raise ValueError(f"任务输入与输出不能是同一个文件：{job.input_file}")
+        if not job.input_file.is_file() or _sha256(job.input_file) != job.source_sha256:
+            raise ValueError(f"任务输入缺失或已偏离准备清单：{job.input_file}")
+        return ExecutionRequest(
+            arguments=cls._render_arguments(config.argument_template, job),
+            work_directory=directory,
+            input_file=job.input_file,
+            output_file=job.output_file,
+            log_file=job.execution_log,
+            timeout_seconds=config.timeout_seconds,
+            cleanup_policy=config.cleanup_policy,
+        )
+
+    @staticmethod
     def _render_arguments(
-        cls, template: tuple[str, ...], job: PreparedJob
+        template: tuple[str, ...], job: PreparedJob
     ) -> tuple[str, ...]:
         values = {
             "input_name": job.input_file.name,
@@ -509,11 +469,11 @@ class SequentialBatchRunner:
             try:
                 rendered.append(argument.format_map(values))
             except KeyError as error:
-                supported = ", ".join(sorted(cls._TEMPLATE_FIELDS))
+                supported = ", ".join(sorted(values))
                 raise ValueError(
                     f"未知批次参数占位符：{error.args[0]}；支持：{supported}"
                 ) from error
-            except ValueError as error:
+            except (ValueError, AttributeError, IndexError) as error:
                 raise ValueError(f"无效批次参数模板 {argument!r}：{error}") from error
         return tuple(rendered)
 
@@ -533,13 +493,15 @@ class SequentialBatchRunner:
 
     @staticmethod
     def _classify_existing_output(
-        job: PreparedJob, validator: OutputMarkerValidator
+        job: PreparedJob, software: str, validator: OutputMarkerValidator
     ) -> Optional[BatchTaskStatus]:
-        if not job.output_file.exists():
+        if not job.output_file.exists() and not job.execution_log.exists():
             return None
+        if not job.output_file.is_file() or not _recorded_success(job.execution_log, software):
+            return BatchTaskStatus.BLOCKED_EXISTING_OUTPUT
         validation = validator.validate(
             ValidationContext(
-                software="batch-resume",
+                software=software,
                 work_directory=job.work_directory,
                 input_file=job.input_file,
                 output_file=job.output_file,
@@ -553,28 +515,14 @@ class SequentialBatchRunner:
         )
 
     @staticmethod
-    def _result_for_existing(
-        job: PreparedJob, status: BatchTaskStatus, message: str
-    ) -> BatchTaskResult:
-        return BatchTaskResult(
-            task_id=job.task_id,
-            status=status,
-            message=message,
-            work_directory=job.work_directory,
-            input_file=job.input_file,
-            output_file=job.output_file,
-            execution_log=job.execution_log,
-            return_code=None,
-            duration_seconds=0.0,
-        )
-
-    @staticmethod
     def _archive_previous_artifacts(job: PreparedJob) -> None:
         archive_root = job.work_directory / ".previous"
+        if archive_root.is_symlink():
+            raise ValueError(f"失败归档目录不能是符号链接：{archive_root}")
         timestamp = datetime.now().astimezone().strftime("%Y%m%dT%H%M%S%z")
         archive = archive_root / timestamp
         counter = 1
-        while archive.exists():
+        while archive.exists() or archive.is_symlink():
             archive = archive_root / f"{timestamp}.{counter}"
             counter += 1
 
@@ -626,6 +574,61 @@ class SequentialBatchRunner:
             "return_code": result.return_code,
             "duration_seconds": round(result.duration_seconds, 6),
         }
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _resolve_state_file(path: Path, label: str) -> Path:
+    if path.is_symlink():
+        raise ValueError(f"{label}不能是符号链接：{path}")
+    resolved = path.resolve(strict=False)
+    if resolved.exists() and not resolved.is_file():
+        raise ValueError(f"{label}目标不是普通文件：{resolved}")
+    for parent in resolved.parents:
+        if parent.exists() and not parent.is_dir():
+            raise ValueError(f"{label}的上级路径不是目录：{parent}")
+    return resolved
+
+
+def _validate_task_directories(jobs: Iterable[PreparedJob]) -> set[Path]:
+    directories: set[Path] = set()
+    for job in jobs:
+        if job.work_directory in directories:
+            raise ValueError(f"多个输入文件映射到同一任务目录：{job.work_directory}")
+        directories.add(job.work_directory)
+    for directory in sorted(directories):
+        for parent in directory.parents:
+            if parent in directories:
+                raise ValueError(f"任务目录不能互相嵌套：{parent} 与 {directory}")
+    return directories
+
+
+def _require_separate_state_file(path: Path, directories: set[Path], label: str) -> None:
+    for directory in directories:
+        if path == directory or path in directory.parents or directory in path.parents:
+            raise ValueError(f"{label}路径与任务目录冲突：{path}")
+
+
+def _recorded_success(path: Path, software: str) -> bool:
+    """Recognize the execution log emitted by the single-job runner."""
+
+    try:
+        with path.open(encoding="utf-8") as log:
+            if (
+                log.readline().rstrip("\n") != "本地计算执行报告"
+                or log.readline().rstrip("\n") != f"软件：{software}"
+                or log.readline().rstrip("\n") != "状态：success"
+            ):
+                return False
+            return any(line.rstrip("\n") == "退出码：0" for line in log)
+    except (OSError, UnicodeError):
+        return False
 
 
 def _atomic_write_json(path: Path, payload: dict[str, object]) -> None:

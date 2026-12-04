@@ -4,7 +4,7 @@
 不是常驻 Web 服务；部署完成后通过脚本调用 ORCA、Gaussian16、CP2K、VASP、
 Multiwfn、VMD 等本机软件。
 
-适用封装版本：`0.1.2`。完整安装、CLI、Python API、安全限制和卸载说明见
+适用封装版本：`0.1.3`。完整安装、CLI、Python API、安全限制和卸载说明见
 [中文用户手册](docs/USER_GUIDE.zh-CN.md)；英文用户见
 [English user guide](docs/USER_GUIDE.en.md)。
 
@@ -78,16 +78,16 @@ chem-traversal --version
 从 Release wheel 安装：
 
 ```bash
-python -m pip install --no-deps ./chem_traversal-0.1.2-py3-none-any.whl
+python -m pip install --no-deps ./chem_traversal-0.1.3-py3-none-any.whl
 chem-traversal --version
 ```
 
-如果当前虚拟环境已经部署 `0.1.1`，不要卸载，直接原位升级：
+如果当前虚拟环境已经部署 `0.1.1` 或 `0.1.2`，等待运行中的任务结束后直接原位升级：
 
 ```bash
-source /path/to/existing/.venv/bin/activate
+source /path/to/existing/.venv/bin/activate  # Conda 用户可以改用 conda activate traversal
 python -m pip install --upgrade --no-deps \
-  ./chem_traversal-0.1.2-py3-none-any.whl
+  ./chem_traversal-0.1.3-py3-none-any.whl
 chem-traversal --version
 ```
 
@@ -97,8 +97,8 @@ chem-traversal --version
 不安装直接运行封装程序：
 
 ```bash
-python3 chem-traversal-0.1.2.pyz --version
-python3 chem-traversal-0.1.2.pyz --help
+python3 chem-traversal-0.1.3.pyz --version
+python3 chem-traversal-0.1.3.pyz --help
 ```
 
 如果可编辑安装失败，通常是 pip/setuptools/wheel 版本过旧。先执行：
@@ -168,10 +168,10 @@ PYTHONPATH=src python3 scripts/check_environment.py orca \
 预检通过会显示“环境预检通过”。预检失败会显示失败原因，并写入
 `logs/preflight.log`。
 
-ORCA 6.1.1 会显示版本横幅后把 `--version` 当作输入文件并返回 2。Traversal 0.1.2
-在横幅匹配时接受这个已知探测行为；如果仍看到该问题被报告为
-`version_check_failed`，先运行 `chem-traversal --version`，确认没有误用 0.1.1。
-版本检查不能替代一个输出含 `ORCA TERMINATED NORMALLY` 的真实小输入测试。
+ORCA 6.1.1 会显示版本横幅后把 `--version` 当作输入文件并返回 2。默认探测使用空临时
+目录，只有同时看到版本横幅和 `Cannot open input file: --version` 才接受退出码 2。
+如果遇到 `version_check_failed`，可用 `chem-traversal --version` 核对安装版本，再查看
+预检日志。运行小任务并检查输出中的 `ORCA TERMINATED NORMALLY` 可以验证计算环境。
 
 ## 7. 运行本地单任务计算
 
@@ -235,8 +235,8 @@ chem-traversal run-batch orca /home/zfp_quantum/zfp/files \
 ```
 
 默认每个 ORCA 任务使用输入文件名作为参数，以 `ORCA TERMINATED NORMALLY` 为成功
-门禁，并在每个任务后更新 `jobs/batch-summary.json`。重复运行时，已验证成功的输出会
-跳过；已有但未通过验证的输出不会覆盖。审核失败现场后，可显式使用
+门禁，并在每个任务后更新 `jobs/batch-summary.json`。重复运行时，输出标志通过且日志
+记录成功退出的任务会跳过。审核失败或日志缺失的现场后，可显式使用
 `--rerun-failed` 将旧现场归档到 `.previous/<timestamp>/` 后重跑。
 
 清单和摘要必须留在 jobs 根目录内但不能放入分子任务目录；批次预检日志应放在独立的
@@ -307,8 +307,8 @@ ls -l /path/to/executable
 
 ### 批次显示 `blocked_existing_output`
 
-任务已有输出，但没有通过当前成功/失败标志。先检查输出和执行日志；确认需要重跑时
-添加 `--rerun-failed`，旧现场将保留在 `.previous` 目录中。
+先检查任务输出的成功及失败标志，再确认执行日志是否存在并记录成功退出。确认需要
+重跑时添加 `--rerun-failed`，旧现场会保留在 `.previous` 目录中。
 
 ## 11. 推荐目录结构
 

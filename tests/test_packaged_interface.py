@@ -18,7 +18,7 @@ from chem_traversal.modules import DiscoveryConfig
 
 class TraversalFacadeTest(unittest.TestCase):
     def test_top_level_version_and_discovery_are_directly_callable(self) -> None:
-        self.assertEqual(__version__, "0.1.2")
+        self.assertEqual(__version__, "0.1.3")
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
             (root / "water.inp").write_text("! test\n", encoding="utf-8")
@@ -104,7 +104,7 @@ class PackagedCliTest(unittest.TestCase):
         with redirect_stdout(output), self.assertRaises(SystemExit) as raised:
             main(["--version"])
         self.assertEqual(raised.exception.code, 0)
-        self.assertIn("0.1.2", output.getvalue())
+        self.assertIn("0.1.3", output.getvalue())
         self.assertIn("initial-packaged", output.getvalue())
 
     def test_discover_json_command(self) -> None:
@@ -246,6 +246,51 @@ class PackagedCliTest(unittest.TestCase):
             self.assertEqual(exit_code, 2)
             self.assertEqual(input_file.read_text(encoding="utf-8"), "original\n")
             self.assertIn("不能使用同一路径", error_output.getvalue())
+
+    def test_run_local_rejects_preflight_backup_that_is_the_input(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            log = root / "preflight.log"
+            log.write_text("previous error\n", encoding="utf-8")
+            source = root / "preflight.log.back"
+            source.write_text("original input\n", encoding="utf-8")
+
+            with redirect_stderr(io.StringIO()):
+                exit_code = main(
+                    [
+                        "run-local", "orca", "--executable", sys.executable,
+                        "--workdir", str(root), "--input", source.name,
+                        "--output", "output.out", "--execution-log", "execution.log",
+                        "--preflight-log", str(log),
+                        "--", "-c", "print('SHOULD_NOT_RUN')",
+                    ]
+                )
+
+            self.assertEqual(exit_code, 2)
+            self.assertEqual(source.read_text(encoding="utf-8"), "original input\n")
+            self.assertEqual(log.read_text(encoding="utf-8"), "previous error\n")
+            self.assertFalse((root / "output.out").exists())
+
+    def test_run_batch_rejects_conflicting_controls_before_preparing(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            inputs = root / "files"
+            jobs = root / "jobs"
+            inputs.mkdir()
+            (inputs / "water.inp").touch()
+            args = [
+                "run-batch", "orca", str(inputs), "--jobs-root", str(jobs),
+                "--executable", sys.executable, "--preflight-log", str(root / "preflight.log"),
+            ]
+
+            for options in (
+                ["--summary", str(jobs / "batch-manifest.json")],
+                ["--timeout", "nan"],
+                ["--success-marker", ""],
+            ):
+                with self.subTest(options=options), redirect_stderr(io.StringIO()):
+                    self.assertEqual(main([*args, *options]), 2)
+                    self.assertFalse(jobs.exists())
 
     def test_run_batch_prepares_and_runs_all_inputs_sequentially(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:

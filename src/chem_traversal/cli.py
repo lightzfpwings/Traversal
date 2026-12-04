@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Optional, Sequence
 
 from .api import Traversal
-from .batch import BatchExecutionConfig, JobPreparationConfig
+from .batch import BatchExecutionConfig, BatchTaskStatus, JobPreparationConfig
 from .modules import (
     CleanupPolicy,
     DiscoveryConfig,
@@ -24,7 +24,18 @@ from .modules import (
     WavefunctionExportStatus,
     WavefunctionFormat,
 )
+from .modules._paths import same_file
 from .version import __version__
+
+
+_BATCH_DEFAULTS = {
+    "orca": (
+        ("{input_name}",),
+        ("ORCA TERMINATED NORMALLY",),
+        ("ORCA finished by error termination",),
+    ),
+    "cp2k": (("-i", "{input_name}"), ("PROGRAM ENDED AT",), ()),
+}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -129,7 +140,7 @@ def build_parser() -> argparse.ArgumentParser:
             " {input_name} 等占位符"
         ),
     )
-    batch.add_argument("software", choices=("orca", "cp2k"))
+    batch.add_argument("software", choices=tuple(_BATCH_DEFAULTS))
     batch.add_argument("input_root", type=Path, help="原始输入文件根目录")
     batch.add_argument("--jobs-root", required=True, type=Path)
     batch.add_argument("--extension", action="append", dest="extensions")
@@ -219,16 +230,18 @@ def _handle_discover(args: argparse.Namespace) -> int:
     return 0
 
 
-def _handle_prepare_jobs(args: argparse.Namespace) -> int:
-    result = Traversal().prepare_jobs(
-        JobPreparationConfig(
-            input_root=args.input_root,
-            jobs_root=args.jobs_root,
-            extensions=tuple(args.extensions or (".inp",)),
-            recursive=not args.no_recursive,
-            manifest_file=args.manifest,
-        )
+def _preparation_config(args: argparse.Namespace) -> JobPreparationConfig:
+    return JobPreparationConfig(
+        input_root=args.input_root,
+        jobs_root=args.jobs_root,
+        extensions=tuple(args.extensions or (".inp",)),
+        recursive=not args.no_recursive,
+        manifest_file=args.manifest,
     )
+
+
+def _handle_prepare_jobs(args: argparse.Namespace) -> int:
+    result = Traversal().prepare_jobs(_preparation_config(args))
     payload = {
         "input_root": str(result.input_root),
         "jobs_root": str(result.jobs_root),
@@ -266,18 +279,8 @@ def _handle_preflight(args: argparse.Namespace) -> int:
 
 
 def _handle_local(args: argparse.Namespace) -> int:
-    _require_distinct_local_control_paths(args)
-    traversal = Traversal()
-    preflight = traversal.check_environment(
-        PreflightConfig(software=args.software, executable=args.executable)
-    )
-    try:
-        traversal.require_environment([preflight], args.preflight_log)
-    except PreflightFailedError:
-        return 1
-
     request = ExecutionRequest(
-        arguments=tuple(args.software_arguments),
+        arguments=args.software_arguments,
         work_directory=args.workdir,
         input_file=args.input,
         output_file=args.output,
@@ -286,6 +289,22 @@ def _handle_local(args: argparse.Namespace) -> int:
         cleanup_policy=CleanupPolicy(args.cleanup),
         overwrite_output=args.overwrite_output,
     )
+    if same_file(request.input_file, request.output_file):
+        raise ValueError(f"输入和输出不能使用同一路径：{request.input_file}")
+
+    traversal = Traversal()
+    preflight = traversal.check_environment(
+        PreflightConfig(software=args.software, executable=args.executable)
+    )
+    try:
+        traversal.require_environment(
+            [preflight],
+            args.preflight_log,
+            protected_paths=(request.input_file, request.output_file, request.log_file),
+        )
+    except PreflightFailedError:
+        return 1
+
     validator = OutputMarkerValidator(
         required_markers=tuple(args.success_marker),
         failure_markers=tuple(args.failure_marker),
@@ -299,24 +318,23 @@ def _handle_local(args: argparse.Namespace) -> int:
 
 
 def _handle_batch(args: argparse.Namespace) -> int:
-    defaults = {
-        "orca": {
-            "arguments": ("{input_name}",),
-            "success": ("ORCA TERMINATED NORMALLY",),
-            "failure": ("ORCA finished by error termination",),
-        },
-        "cp2k": {
-            "arguments": ("-i", "{input_name}"),
-            "success": ("PROGRAM ENDED AT",),
-            "failure": (),
-        },
-    }[args.software]
-    software_arguments = tuple(args.software_arguments) or defaults["arguments"]
-    success_markers = tuple(args.success_marker or defaults["success"])
-    failure_markers = tuple(args.failure_marker or defaults["failure"])
-    jobs_root = args.jobs_root.expanduser().resolve(strict=False)
-    summary_file = args.summary or (jobs_root / "batch-summary.json")
-    input_root = args.input_root.expanduser().resolve(strict=False)
+    default_arguments, default_success, default_failure = _BATCH_DEFAULTS[args.software]
+    preparation_config = _preparation_config(args)
+    jobs_root = preparation_config.jobs_root
+    input_root = preparation_config.input_root
+    execution_config = BatchExecutionConfig(
+        software=args.software,
+        summary_file=args.summary or (jobs_root / "batch-summary.json"),
+        argument_template=args.software_arguments or default_arguments,
+        required_markers=tuple(args.success_marker or default_success),
+        failure_markers=tuple(args.failure_marker or default_failure),
+        timeout_seconds=args.timeout,
+        cleanup_policy=CleanupPolicy(args.cleanup),
+        rerun_failed=args.rerun_failed,
+        stop_on_failure=args.stop_on_failure,
+    )
+    execution_config.validate_summary_location(jobs_root, preparation_config.manifest_file)
+
     preflight_log = args.preflight_log.expanduser().resolve(strict=False)
     if (
         preflight_log == input_root
@@ -335,36 +353,14 @@ def _handle_batch(args: argparse.Namespace) -> int:
         )
     )
     try:
-        traversal.require_environment([preflight], args.preflight_log)
+        traversal.require_environment([preflight], preflight_log)
     except PreflightFailedError:
         return 1
 
-    preparation = traversal.prepare_jobs(
-        JobPreparationConfig(
-            input_root=args.input_root,
-            jobs_root=jobs_root,
-            extensions=tuple(args.extensions or (".inp",)),
-            recursive=not args.no_recursive,
-            manifest_file=args.manifest,
-        )
-    )
-    result = traversal.run_batch(
-        preflight,
-        preparation,
-        BatchExecutionConfig(
-            software=args.software,
-            summary_file=summary_file,
-            argument_template=software_arguments,
-            required_markers=success_markers,
-            failure_markers=failure_markers,
-            timeout_seconds=args.timeout,
-            cleanup_policy=CleanupPolicy(args.cleanup),
-            rerun_failed=args.rerun_failed,
-            stop_on_failure=args.stop_on_failure,
-        ),
-    )
+    preparation = traversal.prepare_jobs(preparation_config)
+    result = traversal.run_batch(preflight, preparation, execution_config)
     successful = sum(
-        task.status.value in ("success", "skipped_success")
+        task.status in (BatchTaskStatus.SUCCESS, BatchTaskStatus.SKIPPED_SUCCESS)
         for task in result.tasks
     )
     failed = len(result.tasks) - successful
@@ -376,36 +372,6 @@ def _handle_batch(args: argparse.Namespace) -> int:
     )
     print(f"批次摘要：{result.summary_file}", file=stream)
     return 0 if result.successful else 1
-
-
-def _require_distinct_local_control_paths(args: argparse.Namespace) -> None:
-    """Protect a run-local input/output/log before preflight can archive a log."""
-
-    workdir = args.workdir.expanduser().resolve(strict=False)
-
-    def resolve(path: Path) -> Path:
-        expanded = path.expanduser()
-        if not expanded.is_absolute():
-            expanded = workdir / expanded
-        return expanded.resolve(strict=False)
-
-    input_file = resolve(args.input)
-    output_file = resolve(args.output)
-    execution_log = resolve(args.execution_log)
-    preflight_log = args.preflight_log.expanduser().resolve(strict=False)
-    paths = {
-        "输入文件": input_file,
-        "输出文件": output_file,
-        "执行日志": execution_log,
-        "预检日志": preflight_log,
-    }
-    values = list(paths.items())
-    for index, (left_name, left_path) in enumerate(values):
-        for right_name, right_path in values[index + 1 :]:
-            if left_path == right_path:
-                raise ValueError(
-                    f"{left_name}和{right_name}不能使用同一路径：{left_path}"
-                )
 
 
 def _handle_multiwfn(args: argparse.Namespace) -> int:
@@ -468,6 +434,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     except (OSError, ValueError) as error:
         print(f"配置或运行错误：{error}", file=sys.stderr)
         return 2
+    except KeyboardInterrupt:
+        print("执行已中断", file=sys.stderr)
+        return 130
 
 
 if __name__ == "__main__":

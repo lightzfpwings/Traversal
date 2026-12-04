@@ -1,16 +1,16 @@
-# Traversal 0.1.2 初代兼容批次版用户手册
+# Traversal 0.1.3 初代维护版用户手册
 
-[English](USER_GUIDE.en.md) | 简体中文
+[English](https://github.com/lightzfpwings/Traversal/blob/v0.1.3/docs/USER_GUIDE.en.md) | 简体中文
 
-适用版本：`0.1.2`
+适用版本：`0.1.3`
 
 维护线：由初代 `v0.1.0` 最小封装而来
 
 封装标识：`initial-packaged`
 
-Traversal 是一组面向计算化学任务的 Python 模块。`0.1.2` 保持七个初代模块和
-`0.1.1` CLI 兼容，在其上增加安全任务目录准备、单机顺序批次、原子 JSON 状态摘要，
-并修复 ORCA 6.1.1 版本预检。
+Traversal 是一组面向计算化学任务的 Python 模块。`0.1.3` 保留 `0.1.2` 的单机顺序批次
+及初代七个模块，收紧任务路径、已有结果复用和 ORCA 6.1.1 版本探测检查。
+第一次部署可先阅读[上手教程](https://github.com/lightzfpwings/Traversal/blob/v0.1.3/docs/TUTORIAL.zh-CN.md)。
 
 ## 1. 版本定位与能力边界
 
@@ -68,38 +68,38 @@ Python 3.9 或更高版本。所有分发形式都不包含外部科学软件。
 建议为每个 Traversal 版本创建独立虚拟环境：
 
 ```bash
-mkdir -p traversal-0.1.2
-cd traversal-0.1.2
+mkdir -p traversal-0.1.3
+cd traversal-0.1.3
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install \
-  https://github.com/lightzfpwings/Traversal/releases/download/v0.1.2/chem_traversal-0.1.2-py3-none-any.whl
+  https://github.com/lightzfpwings/Traversal/releases/download/v0.1.3/chem_traversal-0.1.3-py3-none-any.whl
 chem-traversal --version
 ```
 
 预期输出：
 
 ```text
-chem-traversal 0.1.2 (initial-packaged)
+chem-traversal 0.1.3 (initial-packaged)
 ```
 
 ### 4.2 Windows PowerShell
 
 ```powershell
-mkdir traversal-0.1.2
-cd traversal-0.1.2
+mkdir traversal-0.1.3
+cd traversal-0.1.3
 py -3.9 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
-python -m pip install https://github.com/lightzfpwings/Traversal/releases/download/v0.1.2/chem_traversal-0.1.2-py3-none-any.whl
+python -m pip install https://github.com/lightzfpwings/Traversal/releases/download/v0.1.3/chem_traversal-0.1.3-py3-none-any.whl
 chem-traversal --version
 ```
 
 如果 PowerShell 禁止激活脚本，可以不激活环境，直接调用：
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install .\chem_traversal-0.1.2-py3-none-any.whl
+.\.venv\Scripts\python.exe -m pip install .\chem_traversal-0.1.3-py3-none-any.whl
 .\.venv\Scripts\chem-traversal.exe --version
 ```
 
@@ -109,33 +109,33 @@ chem-traversal --version
 
 ```bash
 curl -LO \
-  https://github.com/lightzfpwings/Traversal/releases/download/v0.1.2/chem-traversal-0.1.2.pyz
-python3 chem-traversal-0.1.2.pyz --version
+  https://github.com/lightzfpwings/Traversal/releases/download/v0.1.3/chem-traversal-0.1.3.pyz
+python3 chem-traversal-0.1.3.pyz --version
 ```
 
 在 Linux 或 macOS 上也可以直接执行：
 
 ```bash
-chmod +x chem-traversal-0.1.2.pyz
-./chem-traversal-0.1.2.pyz --help
+chmod +x chem-traversal-0.1.3.pyz
+./chem-traversal-0.1.3.pyz --help
 ```
 
 Windows 使用：
 
 ```powershell
-py -3.9 .\chem-traversal-0.1.2.pyz --help
+py -3.9 .\chem-traversal-0.1.3.pyz --help
 ```
 
 下文所有 `chem-traversal` 示例都可以替换为：
 
 ```bash
-python3 chem-traversal-0.1.2.pyz
+python3 chem-traversal-0.1.3.pyz
 ```
 
 例如：
 
 ```bash
-python3 chem-traversal-0.1.2.pyz discover /data/project --extension .inp
+python3 chem-traversal-0.1.3.pyz discover /data/project --extension .inp
 ```
 
 ## 6. 源码、可编辑与离线安装
@@ -144,10 +144,10 @@ python3 chem-traversal-0.1.2.pyz discover /data/project --extension .inp
 
 ```bash
 curl -L \
-  https://github.com/lightzfpwings/Traversal/archive/refs/tags/v0.1.2.tar.gz \
-  -o Traversal-v0.1.2-source.tar.gz
-tar -xzf Traversal-v0.1.2-source.tar.gz
-cd Traversal-0.1.2
+  https://github.com/lightzfpwings/Traversal/archive/refs/tags/v0.1.3.tar.gz \
+  -o Traversal-v0.1.3-source.tar.gz
+tar -xzf Traversal-v0.1.3-source.tar.gz
+cd Traversal-0.1.3
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip setuptools wheel
@@ -160,7 +160,7 @@ chem-traversal --version
 ```bash
 git clone https://github.com/lightzfpwings/Traversal.git
 cd Traversal
-git switch --detach v0.1.2
+git switch --detach v0.1.3
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip setuptools wheel
@@ -185,7 +185,7 @@ wheel 离线安装：
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --no-index --no-deps \
-  ./chem_traversal-0.1.2-py3-none-any.whl
+  ./chem_traversal-0.1.3-py3-none-any.whl
 chem-traversal --version
 ```
 
@@ -217,7 +217,8 @@ chem-traversal discover /data/project \
   --json
 ```
 
-发现结果按相对路径稳定排序。默认递归扫描并排除隐藏路径。可用参数：
+发现结果按相对路径稳定排序。默认递归扫描并排除隐藏路径，扫描始终跳过符号链接。
+可用参数如下。
 
 - `--no-recursive`：只扫描根目录；
 - `--leaf-only`：只处理不含子目录的叶子目录；
@@ -242,10 +243,10 @@ chem-traversal check orca \
 
 支持的软件标识：`orca`、`gaussian16`、`cp2k`、`vasp`、`multiwfn`。
 
-默认只检查路径与执行权限。CP2K 使用正常版本命令。ORCA 6.1.1 会打印
-`Program Version 6.1.1` 横幅，但把 `--version` 视为输入文件并返回退出码 2；`0.1.2`
-只有在版本横幅匹配且退出码为已知的 0 或 2 时才通过，不再误报
-`version_check_failed`。Gaussian、VASP 和 Multiwfn 不猜测可能启动计算的版本参数。
+默认只检查路径与执行权限。CP2K 使用正常版本命令。ORCA 默认在空临时目录中探测。
+ORCA 6.1.1 把 `--version` 当作输入文件，在打印 `Program Version 6.1.1` 横幅后以
+退出码 2 报告 `Cannot open input file: --version`。只有横幅与该缺文件提示同时出现时才
+接受退出码 2。Gaussian、VASP 和 Multiwfn 使用路径与权限预检。
 
 版本探测只能确认程序身份和版本，不能证明一次计算能正常完成。批量计算前仍须用一个
 小输入确认输出含 `ORCA TERMINATED NORMALLY`。预检失败返回 `1` 并写入日志；配置错误
@@ -284,18 +285,21 @@ chem-traversal prepare-jobs /home/zfp_quantum/zfp/files \
 - 默认递归发现 `.inp`；可重复指定 `--extension`，或用 `--no-recursive`；
 - 原始文件保留不动，复制文件保留时间等元数据；
 - 嵌套输入保留相对层级，避免不同子目录中的同名输入发生碰撞；
+- 每个任务目录须独立。例如 `water.inp` 和 `water/variant.inp` 会产生互相嵌套的任务
+  目录，须先调整输入目录或文件名；
 - 每个输入记录 SHA-256；重复准备时，相同输入安全复用；
 - 如果源输入已经改变而 jobs 中有旧副本，命令拒绝覆盖并返回配置错误；
 - 输入目录和 jobs 目录必须相互独立；
 - 默认清单为 `jobs/batch-manifest.json`，可用 `--manifest` 修改，但必须仍位于 jobs 根
   目录内且不能进入任何任务目录。
 
-这一步不启动 ORCA，可用于批量计算前审核任务数量、路径和 SHA-256。
+这一步用于批量计算前审核任务数量、路径和 SHA-256。若输入使用 `xyzfile`、外部波函数
+或其他相对路径，需按输入引用将配套文件放到对应任务目录中。`prepare-jobs` 只复制
+匹配扩展名的输入。
 
 ### 8.3 顺序批次计算
 
-以下命令会先执行与 `prepare-jobs` 相同的安全准备，再做一次环境预检，最后按清单顺序
-逐个运行 ORCA：
+以下命令先做一次环境预检，然后按 `prepare-jobs` 的规则准备输入并逐个运行 ORCA。
 
 ```bash
 chem-traversal run-batch orca /home/zfp_quantum/zfp/files \
@@ -326,8 +330,8 @@ CP2K 默认参数为 `-i {input_name}`，成功标志为 `PROGRAM ENDED AT`。�
 
 恢复和失败规则：
 
-- 已有输出通过当前成功/失败标志检查：状态为 `skipped_success`，不重复计算；
-- 已有输出未通过：状态为 `blocked_existing_output`，默认不覆盖，但继续后续任务；
+- 已有输出符合当前标志且执行日志记录同一软件成功退出时，状态为 `skipped_success`；
+- 输出或执行日志缺失、验证未通过时，已有现场保留，状态为 `blocked_existing_output`；
 - 显式 `--rerun-failed`：把该任务除输入外的旧现场移动到
   `.previous/<timestamp>/`，然后重新运行；
 - `--stop-on-failure`：遇到失败或被阻塞输出后停止，剩余任务保持 `pending`；
@@ -531,7 +535,7 @@ PYTHONPYCACHEPREFIX=/tmp/traversal-pycache \
 
 ```bash
 python3 scripts/build_standalone.py
-python3 dist/chem-traversal-0.1.2.pyz --version
+python3 dist/chem-traversal-0.1.3.pyz --version
 ```
 
 本版本应完成以下发布验证：
@@ -545,27 +549,27 @@ python3 dist/chem-traversal-0.1.2.pyz --version
 
 ## 14. 原位升级、回滚、卸载与故障排查
 
-### 14.1 从已部署的 0.1.1 wheel 原位升级
+### 14.1 从 0.1.1 或 0.1.2 wheel 原位升级
 
 不要先卸载。等待当前 Traversal 命令完成，激活原来的虚拟环境，然后让 pip 在原位置
 替换包文件：
 
 ```bash
-source /home/zfp_quantum/miniconda3/bin/activate traversal
+conda activate traversal
 python -m pip install --upgrade \
-  https://github.com/lightzfpwings/Traversal/releases/download/v0.1.2/chem_traversal-0.1.2-py3-none-any.whl
+  https://github.com/lightzfpwings/Traversal/releases/download/v0.1.3/chem_traversal-0.1.3-py3-none-any.whl
 chem-traversal --version
 python -m pip show chem-traversal
 ```
 
-预期版本是 `0.1.2`。升级只替换 Python 包，不修改 `/home/zfp_quantum/zfp/files`、
+预期版本是 `0.1.3`。升级只替换 Python 包，不修改 `/home/zfp_quantum/zfp/files`、
 `jobs`、计算输出、ORCA 或 Multiwfn。
 
 离线服务器把新 wheel 复制到服务器后执行：
 
 ```bash
 python -m pip install --upgrade --no-index --no-deps \
-  ./chem_traversal-0.1.2-py3-none-any.whl
+  ./chem_traversal-0.1.3-py3-none-any.whl
 ```
 
 ### 14.2 可编辑源码安装升级
@@ -576,7 +580,7 @@ python -m pip install --upgrade --no-index --no-deps \
 cd /path/to/Traversal
 git status --short
 git fetch --tags
-git switch --detach v0.1.2
+git switch --detach v0.1.3
 python -m pip install --upgrade -e .
 chem-traversal --version
 ```
@@ -586,24 +590,24 @@ chem-traversal --version
 `.pyz` 不属于 pip 安装。把新文件与旧文件并排保存，验证后将运行脚本改为新文件：
 
 ```bash
-python3 chem-traversal-0.1.2.pyz --version
-python3 chem-traversal-0.1.2.pyz prepare-jobs --help
+python3 chem-traversal-0.1.3.pyz --version
+python3 chem-traversal-0.1.3.pyz prepare-jobs --help
 ```
 
-旧的 `chem-traversal-0.1.1.pyz` 可以暂时保留用于回滚。
+旧的 `chem-traversal-0.1.2.pyz` 可以暂时保留用于回滚。
 
 ### 14.4 回滚而不卸载
 
-如果必须回到 `0.1.1`，在同一虚拟环境直接安装旧 wheel：
+如果必须回到 `0.1.2`，在同一虚拟环境直接安装旧 wheel：
 
 ```bash
 python -m pip install \
-  https://github.com/lightzfpwings/Traversal/releases/download/v0.1.1/chem_traversal-0.1.1-py3-none-any.whl
+  https://github.com/lightzfpwings/Traversal/releases/download/v0.1.2/chem_traversal-0.1.2-py3-none-any.whl
 chem-traversal --version
 ```
 
-回滚程序不会自动回滚已经建立的 jobs 或计算结果。`0.1.1` 不认识新批次命令和摘要，
-但原来的 `discover`、`check-environment`、`run-local` 和 `run-multiwfn` 仍兼容。
+回滚程序不会自动回滚已建立的 jobs 或计算结果。`0.1.2` 仍支持顺序批次，但恢复时不要求
+执行日志记录成功退出。回滚后在已使用的 jobs 目录续跑前，应先审核现有结果。
 
 ### 14.5 卸载
 
@@ -620,14 +624,14 @@ deactivate
 
 - `ModuleNotFoundError`：激活虚拟环境，或在源码根目录设置 `PYTHONPATH=src`；
 - 找不到 `chem-traversal`：确认 wheel 安装在当前环境，运行 `which chem-traversal`；
-- `.pyz` 无法直接执行：使用 `python3 chem-traversal-0.1.2.pyz`；
+- `.pyz` 无法直接执行：使用 `python3 chem-traversal-0.1.3.pyz`；
 - `No matching distribution`：确认 Python 至少为 3.9，直接安装 Release wheel；
 - `not_found`：检查软件路径、文件名、大小写和执行权限；
-- ORCA `version_check_failed` 且输出含 `Cannot open input file: --version`：确认正在运行
-  `chem-traversal 0.1.2`；旧版会误报；
+- ORCA `version_check_failed`：用 `chem-traversal --version` 核对安装版本，再检查预检日志。
+  只有已知的 ORCA `--version` 退出码和输出组合可视为正常；
 - `prepare-jobs` 报“拒绝覆盖”：源输入与已复制输入 SHA-256 不同；新建一个 jobs 批次，
   或人工审核旧结果后再决定如何处理；
-- `blocked_existing_output`：已有输出没有通过当前标志；审核现场后显式使用
+- 遇到 `blocked_existing_output` 时查看输出标志与执行日志。现场确认后可用
   `--rerun-failed` 归档并重跑；
 - `validation_failed`：检查输出、成功标志和失败标志，不要只看进程退出码；
 - Multiwfn 失败：检查波函数格式、命令文件、预期产物和工作目录；
