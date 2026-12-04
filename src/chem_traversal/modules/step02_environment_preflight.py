@@ -3,14 +3,20 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
+from math import isfinite
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Optional, TextIO
+
+from ._paths import same_file
 
 
 class PreflightStatus(str, Enum):
@@ -30,16 +36,29 @@ class SoftwareSpec:
         name: 软件的标准名称。
         executable_candidates: 按优先级排列的常见可执行程序名称。
         version_args: 安全的版本查询参数；None 表示默认不运行程序探测版本。
+        version_pattern: 可选的版本横幅正则表达式。
+        accepted_version_return_codes: 版本横幅匹配时可接受的探测退出码。
     """
 
     name: str
     executable_candidates: tuple[str, ...]
     version_args: Optional[tuple[str, ...]] = None
+    version_pattern: Optional[str] = None
+    accepted_version_return_codes: tuple[int, ...] = (0,)
 
 
 # 软件名称与命令候选项集中维护。新增软件时，不需要修改预检算法。
 KNOWN_SOFTWARE: dict[str, SoftwareSpec] = {
-    "orca": SoftwareSpec("orca", ("orca",), ("--version",)),
+    # ORCA 6.1.1 会显示版本横幅，但把 --version 当作输入文件并返回 2。
+    # 退出码 2 只适用于识别到这一特定版本探测行为。
+    "orca": SoftwareSpec(
+        "orca",
+        ("orca",),
+        ("--version",),
+        r"^[ \t]*Program Version[ \t]+\d+(?:\.\d+)+(?:[ \t]*-[ \t]*[A-Za-z]+)?"
+        r"(?=[ \t]*-?[ \t]*$)",
+        (0, 2),
+    ),
     "gaussian16": SoftwareSpec("gaussian16", ("g16",)),
     "cp2k": SoftwareSpec(
         "cp2k",
@@ -70,8 +89,8 @@ class PreflightConfig:
         if normalized_name not in KNOWN_SOFTWARE:
             supported = ", ".join(sorted(KNOWN_SOFTWARE))
             raise ValueError(f"不支持的软件：{self.software}；当前支持：{supported}")
-        if self.timeout_seconds <= 0:
-            raise ValueError("超时时间必须大于 0")
+        if not isfinite(self.timeout_seconds) or self.timeout_seconds <= 0:
+            raise ValueError("超时时间必须为大于 0 的有限值")
 
         object.__setattr__(self, "software", normalized_name)
         if self.executable is not None:
@@ -112,6 +131,8 @@ class PreflightGate:
         results: list[PreflightResult],
         log_path: Path,
         output: Optional[TextIO] = None,
+        *,
+        protected_paths: tuple[Path, ...] = (),
     ) -> None:
         """要求所有结果通过，否则记录日志并抛出专用异常。
 
@@ -121,6 +142,15 @@ class PreflightGate:
         """
 
         log_path = Path(log_path).expanduser().resolve(strict=False)
+        backup_path = log_path.with_name(f"{log_path.name}.back")
+        protected = (
+            *protected_paths,
+            *(result.executable for result in results if result.executable is not None),
+        )
+        for path in protected:
+            resolved = path.expanduser().resolve(strict=False)
+            if same_file(log_path, resolved) or same_file(backup_path, resolved):
+                raise ValueError(f"预检日志或备份不能使用同一路径：{resolved}")
         failed_results = [result for result in results if not result.ready]
 
         if failed_results:
@@ -130,7 +160,8 @@ class PreflightGate:
             print(report, file=output or sys.stderr, end="")
             raise PreflightFailedError(failed_results, log_path)
 
-        self._archive_old_log(log_path)
+        if log_path.exists():
+            os.replace(log_path, backup_path)
 
     @staticmethod
     def _build_failure_report(failed_results: list[PreflightResult]) -> str:
@@ -162,16 +193,6 @@ class PreflightGate:
 
         log_path.parent.mkdir(parents=True, exist_ok=True)
         log_path.write_text(report, encoding="utf-8")
-
-    @staticmethod
-    def _archive_old_log(log_path: Path) -> None:
-        """通过预检后，将上一次错误报告归档为 `.log.back`。"""
-
-        if not log_path.exists():
-            return
-        backup_path = log_path.with_name(f"{log_path.name}.back")
-        os.replace(log_path, backup_path)
-
 
 class LocalEnvironmentPreflight:
     """检查本地 Linux 环境中的计算软件是否已经正确部署。"""
@@ -216,7 +237,7 @@ class LocalEnvironmentPreflight:
                 message="该软件没有默认的安全版本查询命令，请显式提供 version_args",
             )
 
-        return self._check_version(config, executable, version_args)
+        return self._check_version(config, spec, executable, version_args)
 
     def check_many(self, configs: list[PreflightConfig]) -> list[PreflightResult]:
         """依次检查多个软件，并保持调用者传入的顺序。"""
@@ -243,22 +264,33 @@ class LocalEnvironmentPreflight:
     @staticmethod
     def _check_version(
         config: PreflightConfig,
+        spec: SoftwareSpec,
         executable: Path,
         version_args: tuple[str, ...],
     ) -> PreflightResult:
         """使用参数列表执行受控探测，避免 shell=True 和命令注入。"""
 
         command = [str(executable), *version_args]
+        orca_default_probe = config.software == "orca" and version_args == ("--version",)
+        # ORCA 会把 --version 当文件名。临时目录里没有同名用户输入。
         try:
-            completed = subprocess.run(
-                command,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                timeout=config.timeout_seconds,
-                check=False,
+            probe_directory = (
+                TemporaryDirectory(prefix="traversal-orca-probe-")
+                if orca_default_probe
+                else nullcontext()
             )
+            with probe_directory as cwd:
+                completed = subprocess.run(
+                    command,
+                    cwd=cwd,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=config.timeout_seconds,
+                    check=False,
+                )
         except (OSError, subprocess.TimeoutExpired) as error:
             return PreflightResult(
                 software=config.software,
@@ -268,7 +300,30 @@ class LocalEnvironmentPreflight:
             )
 
         output = completed.stdout.strip()
-        if completed.returncode != 0:
+        matched_version: Optional[str] = None
+        if spec.version_pattern is not None:
+            match = re.search(spec.version_pattern, output, flags=re.MULTILINE)
+            if match is None:
+                return PreflightResult(
+                    software=config.software,
+                    status=PreflightStatus.VERSION_CHECK_FAILED,
+                    executable=executable,
+                    message="版本探测输出中没有识别到预期的软件版本横幅",
+                    version_output=output or None,
+                )
+            matched_version = match.group(0).strip()
+
+        known_orca_exit = (
+            orca_default_probe
+            and completed.returncode == 2
+            and any(
+                line.rstrip().endswith("Cannot open input file: --version")
+                for line in output.splitlines()
+            )
+        )
+        if completed.returncode not in spec.accepted_version_return_codes or (
+            config.software == "orca" and completed.returncode != 0 and not known_orca_exit
+        ):
             return PreflightResult(
                 software=config.software,
                 status=PreflightStatus.VERSION_CHECK_FAILED,
@@ -281,6 +336,10 @@ class LocalEnvironmentPreflight:
             software=config.software,
             status=PreflightStatus.READY,
             executable=executable,
-            message="可执行程序和版本探测均通过",
-            version_output=output or None,
+            message=(
+                "已识别版本横幅；该软件的版本探测退出码已知且可接受"
+                if completed.returncode != 0
+                else "可执行程序和版本探测均通过"
+            ),
+            version_output=matched_version or output or None,
         )

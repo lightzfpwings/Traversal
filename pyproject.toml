@@ -4,9 +4,20 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "chem-traversal"
-version = "0.1.0"
 description = "Modular workflow building blocks for computational chemistry"
+readme = "README.md"
 requires-python = ">=3.9"
+dynamic = ["version"]
+
+[project.urls]
+Homepage = "https://github.com/lightzfpwings/Traversal"
+Repository = "https://github.com/lightzfpwings/Traversal"
+
+[project.scripts]
+chem-traversal = "chem_traversal.cli:main"
+
+[tool.setuptools.dynamic]
+version = {attr = "chem_traversal.version.__version__"}
 
 [tool.setuptools.packages.find]
 where = ["src"]

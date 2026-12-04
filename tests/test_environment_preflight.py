@@ -63,7 +63,7 @@ class LocalEnvironmentPreflightTest(unittest.TestCase):
         self.assertEqual(result.status, PreflightStatus.NOT_EXECUTABLE)
 
     def test_version_probe_collects_output(self) -> None:
-        executable = self._make_executable('echo "ORCA 6.0 mock"')
+        executable = self._make_executable('echo "Program Version 6.1.1 - RELEASE"')
 
         result = self.preflight.check(
             PreflightConfig(
@@ -74,7 +74,69 @@ class LocalEnvironmentPreflightTest(unittest.TestCase):
         )
 
         self.assertEqual(result.status, PreflightStatus.READY)
-        self.assertEqual(result.version_output, "ORCA 6.0 mock")
+        self.assertEqual(result.version_output, "Program Version 6.1.1 - RELEASE")
+
+    def test_orca_611_banner_accepts_known_probe_exit_code_two(self) -> None:
+        executable = self._make_executable(
+            'echo "     Program Version 6.1.1 - RELEASE   -"; '
+            'echo "Cannot open input file: --version"; exit 2'
+        )
+
+        result = self.preflight.check(
+            PreflightConfig(
+                software="orca",
+                executable=executable,
+                check_version=True,
+            )
+        )
+
+        self.assertEqual(result.status, PreflightStatus.READY)
+        self.assertEqual(result.version_output, "Program Version 6.1.1 - RELEASE")
+        self.assertIn("可接受", result.message)
+
+    def test_orca_exit_two_with_a_different_error_is_rejected(self) -> None:
+        executable = self._make_executable(
+            'echo "Program Version 6.1.1 - RELEASE"; '
+            'echo "could not load a calculation module"; exit 2'
+        )
+
+        result = self.preflight.check(PreflightConfig("orca", executable, check_version=True))
+
+        self.assertEqual(result.status, PreflightStatus.VERSION_CHECK_FAILED)
+        self.assertIn("could not load", result.version_output)
+
+    def test_orca_default_probe_ignores_a_caller_file_named_version(self) -> None:
+        executable = self._make_executable(
+            'test ! -f "$1" || exit 7; '
+            'echo "Program Version 6.1.1 - RELEASE"; '
+            'echo "Cannot open input file: --version"; exit 2'
+        )
+        example = self.root / "--version"
+        example.touch()
+        original_directory = Path.cwd()
+        try:
+            os.chdir(self.root)
+            result = self.preflight.check(PreflightConfig("orca", executable, check_version=True))
+        finally:
+            os.chdir(original_directory)
+
+        self.assertTrue(result.ready)
+        self.assertTrue(example.is_file())
+
+    def test_orca_nonzero_probe_without_version_banner_fails(self) -> None:
+        executable = self._make_executable(
+            'echo "Cannot open input file: --version"; exit 2'
+        )
+
+        result = self.preflight.check(
+            PreflightConfig(
+                software="orca",
+                executable=executable,
+                check_version=True,
+            )
+        )
+
+        self.assertEqual(result.status, PreflightStatus.VERSION_CHECK_FAILED)
 
     def test_unsafe_default_version_probe_is_not_guessed(self) -> None:
         executable = self._make_executable("exit 0")

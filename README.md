@@ -1,7 +1,59 @@
 # Chem Traversal
 
-面向计算化学批量任务的模块化工作流项目。Python 负责文件发现、任务编排、
-状态管理和结果处理；Linux Shell 负责调用计算程序或提交集群任务。
+面向计算化学批量任务的模块化工作流项目。Python 负责文件发现、结构化状态、
+结果处理，并通过不启用 Shell 的受控子进程调用本地科学软件。
+
+> 当前分支是初代维护线 `0.1.3`。本版保留七个核心模块与单机顺序批次入口，收紧 ORCA
+> 版本探测、任务路径和断点恢复检查，并精简旧脚本和构建产物。
+
+## 用户手册
+
+| Language | User guide | Tutorial |
+|---|---|---|
+| 简体中文 | [完整用户手册](docs/USER_GUIDE.zh-CN.md) | [Linux 与 ORCA 批处理上手](docs/TUTORIAL.zh-CN.md) |
+| English | [Complete user guide](docs/USER_GUIDE.en.md) | [Linux and ORCA batch quickstart](docs/TUTORIAL.en.md) |
+
+架构和封装边界见 [初代维护线架构梳理](ARCHITECTURE_INITIAL.md)。
+
+## 封装版快速开始
+
+安装 wheel 后可以直接调用：
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install \
+  https://github.com/lightzfpwings/Traversal/releases/download/v0.1.3/chem_traversal-0.1.3-py3-none-any.whl
+chem-traversal --version
+chem-traversal --help
+```
+
+已安装 `0.1.1` 或 `0.1.2` 时直接在原环境升级：
+
+```bash
+source /path/to/existing/.venv/bin/activate
+python -m pip install --upgrade \
+  https://github.com/lightzfpwings/Traversal/releases/download/v0.1.3/chem_traversal-0.1.3-py3-none-any.whl
+chem-traversal --version
+```
+
+不安装直接运行：
+
+```bash
+python3 chem-traversal-0.1.3.pyz --version
+python3 chem-traversal-0.1.3.pyz discover /data/project --extension .inp
+```
+
+Python 直接调用：
+
+```python
+from chem_traversal import Traversal
+
+traversal = Traversal()
+```
+
+`.pyz`、wheel 和 sdist 只封装 Traversal Python 代码，不包含 Python 解释器、科学软件
+或许可证。
 
 ## 当前模块
 
@@ -64,6 +116,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip setuptools wheel
 python -m pip install -e .
+chem-traversal --version
 ```
 
 如果服务器不能联网或构建工具版本受限，也可以不安装项目，改用
@@ -116,8 +169,9 @@ PYTHONPATH=src python3 scripts/check_environment.py orca \
   --executable /opt/orca/orca --check-version
 ```
 
-ORCA 和 CP2K 已配置安全的默认版本查询参数。Gaussian16 和 VASP 的常规命令
-可能直接读取输入或启动计算，所以当前默认不执行版本探测，只检查路径与权限。
+CP2K 使用正常退出的版本命令。ORCA 的默认版本探测在空临时目录运行。遇到退出码
+`2` 时，只有同时出现 `Program Version` 横幅和 `Cannot open input file: --version`
+才确认版本。Gaussian16 和 VASP 默认检查路径与权限。实际计算环境请用小任务验证。
 
 预检状态包括：
 
@@ -176,6 +230,35 @@ PYTHONPATH=src python3 scripts/run_local_calculation.py cp2k \
 
 无论采用哪种策略，原始输入、主输出、执行日志、用户保护文件以及运行前已有
 文件都不会被清理。执行模块仅处理本次运行新增的顶层文件或目录。
+
+## 任务目录准备与顺序批次
+
+将平铺或嵌套的 `.inp` 文件复制为一任务一目录，同时保留原始输入：
+
+```bash
+chem-traversal prepare-jobs /data/project/files \
+  --jobs-root /data/project/jobs
+```
+
+随后顺序运行整个 ORCA 批次：
+
+```bash
+chem-traversal run-batch orca /data/project/files \
+  --jobs-root /data/project/jobs \
+  --executable /opt/orca/orca \
+  --preflight-log /data/project/logs/orca-preflight.log
+```
+
+ORCA 批次默认使用 `{input_name}` 参数、`ORCA TERMINATED NORMALLY` 成功标志和
+已知错误终止标志。准备清单写入 `jobs/batch-manifest.json`，每个任务结束后原子更新
+`jobs/batch-summary.json`。再次执行时，只有输出标志通过且执行日志记录成功退出的任务才
+会跳过。单独留下的输出或日志也会阻止覆盖。审核现场后可用 `--rerun-failed` 归档到
+`.previous/<timestamp>/` 并重跑。
+
+清单和摘要须位于 jobs 根目录内且独立于各任务目录。批次预检日志须位于输入和 jobs 根
+目录外。单任务 CLI 会检查输入、输出、执行日志与预检日志及其备份是否冲突。
+
+该批次执行器是单机顺序运行器，不是 Slurm/PBS 或并发资源调度器。
 
 ## 兼容性约束
 

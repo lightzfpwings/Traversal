@@ -1,15 +1,12 @@
 """文件发现模块：查找计算输入文件，但不执行任何计算软件。"""
 
-# 延迟解析类型注解，便于类型之间互相引用，也保持对 Python 3.9 的兼容。
 from __future__ import annotations
 
-# dataclass 用于自动生成初始化、比较和打印等常用方法。
 from dataclasses import dataclass
-# Path 提供跨平台的路径操作；部署到 Linux 时不需要手工拼接 "/"。
+from os import walk
 from pathlib import Path
 
 
-# frozen=True 表示配置创建后不能被随意修改，避免一次任务执行期间配置漂移。
 @dataclass(frozen=True)
 class DiscoveryConfig:
     """一次文件发现任务所需的配置。
@@ -31,7 +28,6 @@ class DiscoveryConfig:
     def __post_init__(self) -> None:
         """在 dataclass 自动初始化完成后校验并整理用户配置。"""
 
-        # expanduser 将 Linux 路径中的 "~" 展开为用户主目录。
         root = Path(self.root).expanduser()
         # 统一扩展名格式并在保持输入顺序的同时去重。
         normalized_extensions = tuple(
@@ -41,7 +37,6 @@ class DiscoveryConfig:
         if not normalized_extensions:
             raise ValueError("至少需要提供一个文件扩展名")
 
-        # frozen=True 禁止普通赋值，因此使用 object.__setattr__ 写入规范化结果。
         object.__setattr__(self, "root", root)
         object.__setattr__(self, "extensions", normalized_extensions)
 
@@ -49,7 +44,6 @@ class DiscoveryConfig:
     def _normalize_extension(value: str) -> str:
         """把 inp 和 .inp 统一转换成 .inp。"""
 
-        # 去掉用户输入前后的空格，避免 " inp " 无法匹配文件。
         extension = value.strip()
         if not extension:
             raise ValueError("文件扩展名不能为空")
@@ -82,44 +76,45 @@ class FileDiscovery:
     def discover(self, config: DiscoveryConfig) -> list[DiscoveredFile]:
         """按照配置扫描目录，并以稳定顺序返回发现结果。"""
 
-        # resolve 生成规范化绝对路径，避免后续模块受当前工作目录影响。
         root = config.root.resolve()
         self._validate_root(root)
-
-        # rglob 用于递归扫描，glob 只读取根目录的直接子项。
-        candidates = root.rglob("*") if config.recursive else root.glob("*")
+        extensions = set(config.extensions)
         results: list[DiscoveredFile] = []
 
-        for path in candidates:
-            # 只接收普通文件，目录和其他非文件条目不进入任务列表。
-            if not path.is_file():
-                continue
-            # Linux 文件名区分大小写，因此 .inp 与 .INP 默认视为不同扩展名。
-            if path.suffix not in config.extensions:
-                continue
-            # 默认排除隐藏路径；明确开启 include_hidden 后才接收。
-            if not config.include_hidden and self._is_hidden(path, root):
-                continue
-            # 启用叶子目录模式后，父目录中只要还有子目录就跳过该文件。
-            if config.leaf_directories_only and self._has_subdirectory(path.parent):
+        for directory, subdirectories, filenames in walk(
+            root, onerror=self._raise_scan_error, followlinks=False
+        ):
+            has_subdirectories = bool(subdirectories)
+            if not config.recursive:
+                subdirectories.clear()
+            elif not config.include_hidden:
+                subdirectories[:] = [
+                    name for name in subdirectories if not name.startswith(".")
+                ]
+            if config.leaf_directories_only and has_subdirectories:
                 continue
 
-            resolved_path = path.resolve()
-            # 将 Path 的各项信息一次拆分好，构造传给后续模块的数据对象。
-            results.append(
-                DiscoveredFile(
-                    path=resolved_path,
-                    # relative_to 只移除根目录部分，不会丢失下级目录结构。
-                    relative_path=resolved_path.relative_to(root),
-                    directory=resolved_path.parent,
-                    filename=resolved_path.name,
-                    # path.stem 对多后缀文件含义可能不直观，这里明确删除最后一个后缀。
-                    prefix=resolved_path.name[: -len(resolved_path.suffix)],
-                    extension=resolved_path.suffix,
+            parent = Path(directory)
+            for filename in filenames:
+                if not config.include_hidden and filename.startswith("."):
+                    continue
+                path = parent / filename
+                extension = path.suffix
+                if (
+                    extension not in extensions or path.is_symlink() or not path.is_file()
+                ):
+                    continue
+                results.append(
+                    DiscoveredFile(
+                        path=path,
+                        relative_path=path.relative_to(root),
+                        directory=parent,
+                        filename=filename,
+                        prefix=path.stem,
+                        extension=extension,
+                    )
                 )
-            )
 
-        # 文件系统遍历顺序不固定；排序后可保证批次执行顺序可以复现。
         return sorted(results, key=lambda item: str(item.relative_path))
 
     @staticmethod
@@ -132,14 +127,7 @@ class FileDiscovery:
             raise NotADirectoryError(f"扫描根路径不是目录：{root}")
 
     @staticmethod
-    def _is_hidden(path: Path, root: Path) -> bool:
-        # 路径中任意一层以点开头，都按照 Linux 隐藏路径处理。
-        relative_parts = path.relative_to(root).parts
-        return any(part.startswith(".") for part in relative_parts)
+    def _raise_scan_error(error: OSError) -> None:
+        """扫描失败时向调用者报告，以免按不完整的输入清单执行。"""
 
-    @staticmethod
-    def _has_subdirectory(directory: Path) -> bool:
-        """判断给定目录是否至少包含一个直接子目录。"""
-
-        # any 遇到第一个子目录就停止，不需要完整读取整个目录。
-        return any(child.is_dir() for child in directory.iterdir())
+        raise error

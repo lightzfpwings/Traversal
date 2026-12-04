@@ -77,6 +77,21 @@ class FileDiscoveryTest(unittest.TestCase):
         self.assertEqual(default_results, [])
         self.assertEqual(len(hidden_results), 1)
 
+    def test_links_do_not_duplicate_inputs_or_extend_the_scan(self) -> None:
+        files = self.root / "files"
+        files.mkdir()
+        source = files / "water.inp"
+        source.touch()
+        outside = self.root / "outside.inp"
+        outside.touch()
+        (files / "alias.inp").symlink_to(source)
+        (files / "outside.inp").symlink_to(outside)
+        (files / "missing.inp").symlink_to(self.root / "missing.inp")
+
+        results = self.discovery.discover(DiscoveryConfig(files, (".inp",)))
+
+        self.assertEqual([item.relative_path for item in results], [Path("water.inp")])
+
     def test_rejects_missing_root(self) -> None:
         """验证根目录不存在时返回明确异常。"""
 
